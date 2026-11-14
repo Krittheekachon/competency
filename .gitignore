@@ -38,6 +38,9 @@ auth.json
 /tests/Load/results/
 
 เอกสารที่เกี่ยวข้อง/
+/output
 
-# Generated local verification artifacts
-/output/
+# เอกสารอ้างอิงที่ไม่ต้องเข้า repo
+/รายละเอียดข้อมูล IDP EN.xlsx
+/เกณฑ์การประเมินวิชาการ.pdf
+/เกณฑ์การประเมินสนับสนุน.pdf
