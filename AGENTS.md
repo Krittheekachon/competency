@@ -69,7 +69,7 @@ DO NOT:
 - `requires_idp = true` only when the approved gap is negative.
 - Use one `idp_item` per failed competency gap and many `idp_activities` under that item.
 - Formal Learning choices must be filtered through `learning_catalog_competency`.
-- CC and MC are assessed directly. FC may require pre-selection and first-reviewer approval before self-assessment opens.
+- CC and MC are assessed directly. In non-faculty rounds FC may require pre-selection and first-reviewer approval before self-assessment opens. Faculty-format rounds (`assessment_method = faculty`) never have FC pre-selection or topic approval: `FcSelectionRuleResolver` returns 0 and employees assess every FC bound to their position.
 
 See `docs/project/requirements.md` for the full business rules.
 

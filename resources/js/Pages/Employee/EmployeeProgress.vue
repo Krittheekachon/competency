@@ -279,7 +279,7 @@ const formatDate = (value?: string) => {
 <template>
   <section class="employee-page">
     <header class="page-head">
-      <div><h1>รายงานความก้าวหน้า</h1><p>{{ isFacultyGroup(selectedGroup) ? 'บันทึกสิ่งที่ทำในแต่ละวิธีพัฒนา แล้วส่งให้หัวหน้าตรวจเมื่ออัปเดตครบทุกวิธี' : 'บันทึกสิ่งที่ทำในแต่ละหัวข้อ แล้วส่งเมื่อเสร็จครบทั้งสมรรถนะ' }}</p></div>
+      <div><h1>รายงานความก้าวหน้า</h1></div>
     </header>
 
     <div v-if="firstError" class="page-error">{{ firstError }}</div>
@@ -372,7 +372,7 @@ const formatDate = (value?: string) => {
 
       <footer class="completion-actions">
         <div class="completion-summary">
-          <strong>{{ canSubmitCompletion(selectedGroup) ? 'อัปเดตครบทุกวิธีแล้ว พร้อมส่งให้หัวหน้าตรวจ' : `เหลืออีก ${remainingTopicTotal(selectedGroup)} วิธีที่ยังไม่ได้อัปเดต` }}</strong>
+          <strong>{{ isLocked(selectedGroup.completion) ? (selectedGroup.completion?.status === 'approved' ? 'หัวหน้าตรวจผลการพัฒนาแล้ว' : 'ส่งผลการพัฒนาแล้ว รอหัวหน้าตรวจ') : canSubmitCompletion(selectedGroup) ? 'อัปเดตครบทุกวิธีแล้ว พร้อมส่งให้หัวหน้าตรวจ' : `เหลืออีก ${remainingTopicTotal(selectedGroup)} วิธีที่ยังไม่ได้อัปเดต` }}</strong>
           <span>อัปเดตแล้ว {{ updatedTopicTotal(selectedGroup) }}/{{ topicTotal(selectedGroup) }} วิธี</span>
         </div>
         <span

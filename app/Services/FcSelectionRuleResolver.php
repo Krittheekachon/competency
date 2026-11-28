@@ -6,7 +6,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Resolves how many FC topics a user must pre-select in a round.
+ * Resolves how many FC topics a user must pre-select in a round (always 0 in a faculty-format round).
  *
  * A unit rule (position_fc_unit_rules) for the user's support unit (position unit, else the
  * users.department path) overrides the
@@ -17,7 +17,17 @@ class FcSelectionRuleResolver
     public function __construct(
         private PositionTitleResolver $positionTitles,
         private SupportUnitResolver $supportUnits,
+        private AssessmentMethodResolver $methods,
     ) {}
+
+    /**
+     * Faculty-format rounds never ask employees to pick FC topics: they are assessed on every FC bound to
+     * their position. Pre-selection and first-reviewer approval exist only in the other formats.
+     */
+    public function selectionApplies(int $roundId): bool
+    {
+        return $roundId > 0 && ! $this->methods->isFaculty($roundId);
+    }
 
     public function requiredCount(int $positionTitleId, ?int $positionId, int $roundId, ?string $department = null): int
     {
@@ -37,6 +47,10 @@ class FcSelectionRuleResolver
     {
         if ($users->isEmpty() || $roundId <= 0) {
             return collect();
+        }
+
+        if (! $this->selectionApplies($roundId)) {
+            return $users->mapWithKeys(fn (object $user): array => [(int) $user->id => 0]);
         }
 
         // Global support positions carry no unit; the unit then comes from users.department.

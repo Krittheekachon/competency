@@ -1,9 +1,9 @@
 <script setup>
-import { computed, ref, watchEffect } from 'vue';
+import { computed, nextTick, ref, watch, watchEffect } from 'vue';
 import { Head, router, usePage, useRemember } from '@inertiajs/vue3';
 import SidebarBrand from '../../Components/SidebarBrand.vue';
 import MobileSidebarClose from '../../Components/MobileSidebarClose.vue';
-import AssessmentSummaryBand from '../../Components/AssessmentSummaryBand.vue';
+import TeamAssessmentInsight from '../../Components/TeamAssessmentInsight.vue';
 import FacultyOverview from '../Analytics/FacultyOverview.vue';
 import { NAV_CONFIG, PAGE_TITLES, ROLES_CONFIG } from '../../data';
 import EmployeeAssess from '../Employee/EmployeeAssess.vue';
@@ -12,7 +12,6 @@ import EmployeeIDP from '../Employee/EmployeeIDP.vue';
 import EmployeeIDPDetail from '../Employee/EmployeeIDPDetail.vue';
 import EmployeeProgress from '../Employee/EmployeeProgress.vue';
 import IdpItemApproval from './IdpItemApproval.vue';
-import IdpActivityProgressReview from './IdpActivityProgressReview.vue';
 import FcTopicApproval from '../Employee/FcTopicApproval.vue';
 import { assessmentReviewRoster, isInProgressAssessmentReview, isPendingAssessmentReview } from '../../utils/assessmentReviewRoster';
 import { availableAssessmentHubTab, initialAssessmentHubTab } from '../../utils/assessmentHubTab';
@@ -42,9 +41,9 @@ const FACULTY_SCORING_LEVELS = [1, 3, 5];
 const rowUsesFacultyMethod = (row) => (row?.assessmentMethod ? row.assessmentMethod === 'faculty' : roundUsesFacultyMethod.value);
 const scoringLevelsForRow = (row) => (row?.levels || [])
     .filter((level) => !rowUsesFacultyMethod(row) || FACULTY_SCORING_LEVELS.includes(Number(level.lvl)));
-const idpTeamTab = ref('approval');
 const uniqueIdpPersonCount = (items) => new Set(items.map((item) => String(item.userId || item.userSso || item.userName))).size;
 const idpApprovalCount = computed(() => uniqueIdpPersonCount(props.idpReviewItems.filter((item) => item.canReview)));
+const idpApprovalRef = ref(null);
 const idpProgressItems = computed(() => page.props.idpProgressReviewItems || []);
 const teamIdpAnalytics = computed(() => page.props.teamIdpAnalytics || null);
 const idpTrackingCount = computed(() => Number(
@@ -468,6 +467,34 @@ const supervisorApprovedRows = computed(() => supervisorApprovalRows.value.filte
     person.assessmentAssignment.isApproved
     || (person.results.length > 0 && person.results.every((row) => row.workflowStatus.key === 'approved')),
 ));
+const assessmentFilter = ref('all');
+const assessmentSearch = ref('');
+const assessmentFilters = computed(() => [
+    { key: 'all', label: 'ทั้งหมด', count: supervisorApprovalRows.value.length },
+    { key: 'pending', label: 'รอคุณตรวจ', count: supervisorPendingRows.value.length },
+    { key: 'progress', label: 'อยู่ระหว่างดำเนินการ', count: supervisorInProgressRows.value.length },
+    { key: 'approved', label: 'อนุมัติครบแล้ว', count: supervisorApprovedRows.value.length },
+]);
+const assessmentRows = computed(() => {
+    const source = {
+        all: supervisorApprovalRows.value,
+        pending: supervisorPendingRows.value,
+        progress: supervisorInProgressRows.value,
+        approved: supervisorApprovedRows.value,
+    }[assessmentFilter.value] || supervisorApprovalRows.value;
+    const needle = assessmentSearch.value.trim().toLowerCase();
+    return source
+        .filter((person) => !needle || `${person.t || ''}${person.n} ${person.p || ''} ${approvalOrganizationFor(person)}`.toLowerCase().includes(needle))
+        .map((person, index) => ({ person, index, pending: isPendingAssessmentReview(person) }))
+        .sort((a, b) => Number(b.pending) - Number(a.pending) || a.index - b.index)
+        .map((entry) => entry.person);
+});
+const assessmentEmptyText = computed(() => ({
+    all: ['ยังไม่มีผลการประเมินในสายของคุณ', 'เมื่อมีสมาชิกในสายของคุณ ระบบจะแสดงที่นี่'],
+    pending: ['ไม่มีผลการประเมินรอตรวจ', 'เมื่อมีรายการมาถึงลำดับของคุณ ระบบจะแสดงที่นี่'],
+    progress: ['ไม่มีรายการที่อยู่ระหว่างดำเนินการ', 'รายการที่กำลังแก้ไขหรือรอขั้นตอนอื่นจะแสดงที่นี่'],
+    approved: ['ยังไม่มีรายการที่อนุมัติครบ', 'รายการที่อนุมัติครบทุกขั้นตอนจะแสดงที่นี่'],
+}[assessmentFilter.value]));
 const fcTopicApprovalRows = computed(() => teamMembers.value
     .map((person) => ({
         ...person,
@@ -873,7 +900,38 @@ const teamHeatmapRows = computed(() => teamMembers.value.map((person) => {
 const teamAssessedRows = computed(() => teamHeatmapRows.value.filter((row) => row.completed));
 const teamFailedRows = computed(() => teamAssessedRows.value.filter((row) => row.missingCount > 0));
 const teamTalentRows = computed(() => teamAssessedRows.value.filter((row) => row.missingCount === 0));
-const sortedTeamGapRows = computed(() => [...teamHeatmapRows.value].sort((left, right) => {
+const teamFilter = ref('all');
+const teamBucketOf = (row) => (row.completed ? (row.missingCount > 0 ? 'failed' : 'passed') : (row.started ? 'progress' : 'notstarted'));
+const teamBucketCount = (bucket) => teamHeatmapRows.value.filter((row) => teamBucketOf(row) === bucket).length;
+const teamFilterLabel = computed(() => ({
+    passed: 'ผ่านทั้งหมด',
+    failed: 'มีสมรรถนะที่ตก',
+    progress: 'กำลังดำเนินการ',
+    notstarted: 'ยังไม่เริ่ม',
+}[teamFilter.value] || ''));
+const teamTopFailing = computed(() => {
+    const stats = new Map();
+    teamAssessedRows.value.forEach((row) => row.failedCompetencies.forEach((item) => {
+        const key = String(item.id ?? item.title);
+        const entry = stats.get(key) || { key, title: item.title, group: item.group, count: 0, gapSum: 0 };
+        entry.count += 1;
+        entry.gapSum += Number(item.gap) || 0;
+        stats.set(key, entry);
+    }));
+    return [...stats.values()]
+        .map((entry) => ({
+            key: entry.key,
+            title: entry.title,
+            group: entry.group,
+            count: entry.count,
+            percent: teamAssessedRows.value.length ? Math.round((entry.count / teamAssessedRows.value.length) * 100) : 0,
+            avgGap: entry.gapSum / entry.count,
+        }))
+        .sort((a, b) => b.count - a.count || a.avgGap - b.avgGap)
+        .slice(0, 3);
+});
+watch(teamFilter, () => { teamGapPage.value = 1; });
+const sortedTeamGapRows = computed(() => [...teamHeatmapRows.value].filter((row) => teamFilter.value === 'all' || teamBucketOf(row) === teamFilter.value).sort((left, right) => {
         const priority = (row) => {
             if (row.completed && row.missingCount > 0) return 0;
             if (!row.completed && row.started) return 1;
@@ -1031,6 +1089,20 @@ const openSupervisorApprovalModal = (person) => {
     openedSupervisorCompetencyId.value = null;
 };
 
+const approvalPanelRef = ref(null);
+const pickApprovalPerson = (person) => {
+    openSupervisorApprovalModal(person);
+    if (typeof window !== 'undefined' && window.innerWidth <= 900) {
+        nextTick(() => approvalPanelRef.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    }
+};
+let approvalAutoSelected = false;
+watch(assessmentRows, (rows) => {
+    if (approvalAutoSelected || !rows.length) return;
+    approvalAutoSelected = true;
+    const firstPending = rows.find((person) => isPendingAssessmentReview(person));
+    if (firstPending && window.innerWidth > 900) openSupervisorApprovalModal(firstPending);
+}, { immediate: true });
 const closeSupervisorApprovalModal = () => {
     selectedSupervisorApprovalSso.value = null;
     openedSupervisorCompetencyId.value = null;
@@ -1324,109 +1396,33 @@ const logout = () => router.post(route('logout'));
                 <EmployeeIDPDetail v-else-if="activePage === 'emp-idp-detail'" />
 
                 <template v-else-if="activePage === 'dh-idp' && idpReviewModule.enabled">
-                    <div class="team-page-head idp-team-head">
-                        <div>
-                            <div class="sec-t">IDP ของทีม</div>
-                            <div class="sec-s">ตรวจแผนและติดตามการพัฒนาของบุคลากรในสาย IDP</div>
-                        </div>
-                    </div>
+                    <h1 class="sr-only">IDP ของทีม</h1>
 
                     <div class="idp-workspace">
-                        <nav class="idp-mode-tabs" role="tablist" aria-label="งาน IDP ของทีม">
-                            <button
-                                id="idp-approval-tab"
-                                type="button"
-                                role="tab"
-                                :aria-selected="idpTeamTab === 'approval'"
-                                aria-controls="idp-approval-panel"
-                                :class="{ active: idpTeamTab === 'approval' }"
-                                @click="idpTeamTab = 'approval'"
-                            >
-                                <span class="idp-tab-copy">
-                                    <strong>อนุมัติแผน</strong>
-                                    <small>ตรวจแผนที่มาถึงลำดับของคุณ</small>
-                                </span>
-                                <span class="idp-tab-count">{{ idpApprovalCount }} คน</span>
-                            </button>
-                            <button
-                                id="idp-completion-tab"
-                                type="button"
-                                role="tab"
-                                :aria-selected="idpTeamTab === 'completion'"
-                                aria-controls="idp-completion-panel"
-                                :class="{ active: idpTeamTab === 'completion' }"
-                                @click="idpTeamTab = 'completion'"
-                            >
-                                <span class="idp-tab-copy">
-                                    <strong>ตรวจผลการพัฒนา</strong>
-                                    <small>ตรวจผลและหลักฐานที่มาถึงลำดับของคุณ</small>
-                                </span>
-                                <span class="idp-tab-count" :class="{ pending: idpPendingProgressReviewCount > 0 }">{{ idpPendingProgressReviewCount }} คน</span>
-                            </button>
-                            <button
-                                id="idp-tracking-tab"
-                                type="button"
-                                role="tab"
-                                :aria-selected="idpTeamTab === 'tracking'"
-                                aria-controls="idp-tracking-panel"
-                                :class="{ active: idpTeamTab === 'tracking' }"
-                                @click="idpTeamTab = 'tracking'"
-                            >
-                                <span class="idp-tab-copy">
-                                    <strong>ติดตามสถานะ</strong>
-                                    <small>ดูความก้าวหน้าและสถานะ IDP ของทีม</small>
-                                </span>
-                                <span class="idp-tab-meta">
-                                    <span v-if="idpOverdueCount" class="idp-tab-overdue">{{ idpOverdueCount }} ล่าช้า</span>
-                                    <span class="idp-tab-count">{{ idpTrackingCount }} คน</span>
-                                </span>
-                            </button>
-                        </nav>
+                        <IdpItemApproval ref="idpApprovalRef" :items="props.idpReviewItems" :progress-items="idpProgressItems" hide-queue />
 
-                        <div
-                            v-if="idpTeamTab === 'approval'"
-                            id="idp-approval-panel"
-                            class="idp-tab-panel"
-                            role="tabpanel"
-                            aria-labelledby="idp-approval-tab"
-                        >
-                            <IdpItemApproval :items="props.idpReviewItems" />
-                        </div>
-                        <div
-                            v-else-if="idpTeamTab === 'completion'"
-                            id="idp-completion-panel"
-                            class="idp-tab-panel"
-                            role="tabpanel"
-                            aria-labelledby="idp-completion-tab"
-                        >
-                            <IdpActivityProgressReview mode="review" :items="idpProgressItems" />
-                        </div>
-                        <div
-                            v-else
-                            id="idp-tracking-panel"
-                            class="idp-tab-panel idp-tracking-dashboard-panel"
-                            role="tabpanel"
-                            aria-labelledby="idp-tracking-tab"
-                        >
-                            <FacultyOverview
-                                :analytics="teamIdpAnalytics"
-                                module="idp"
-                                reload-prop="teamIdpAnalytics"
-                                title="การติดตาม IDP ของทีม"
-                                description="ติดตามการจัดทำแผน ความก้าวหน้า และบุคลากรในสาย IDP ของคุณ"
-                                hide-heading-copy
-                                hide-workline-breakdown
-                            />
-                        </div>
+                        <section class="idp-team-overview" aria-label="ภาพรวม IDP ของทีม">
+                            <div class="idp-tracking-dashboard-panel">
+                                <FacultyOverview
+                                    :analytics="teamIdpAnalytics"
+                                    module="idp"
+                                    reload-prop="teamIdpAnalytics"
+                                    title="การติดตาม IDP ของทีม"
+                                    description="ติดตามการจัดทำแผน ความก้าวหน้า และบุคลากรในสาย IDP ของคุณ"
+                                    hide-heading-copy
+                                    hide-workline-breakdown
+                                    :idp-person-opener="(person) => idpApprovalRef?.openPerson(person.userId) || false"
+                                    :idp-person-needs-action="(person) => idpApprovalRef?.pendingActionLabel(person.userId) || ''"
+                                />
+                            </div>
+                        </section>
                     </div>
                 </template>
 
                 <template v-else-if="activePage === 'sup-gap'">
                     <header class="team-dashboard-head">
                         <div class="team-dashboard-copy">
-                            <span>TEAM ASSESSMENT</span>
                             <h1>ผลการประเมินของทีม</h1>
-                            <p>ติดตามความคืบหน้าและค้นหาบุคลากรที่ต้องพัฒนาในมุมมองเดียว</p>
                         </div>
                         <div class="team-round-context" aria-label="รอบประเมินที่กำลังแสดง">
                             <span aria-hidden="true"></span>
@@ -1437,12 +1433,17 @@ const logout = () => router.post(route('logout'));
                         </div>
                     </header>
 
-                    <AssessmentSummaryBand
-                        class="team-summary-band"
+                    <TeamAssessmentInsight
+                        v-if="teamHeatmapRows.length"
                         :total="teamHeatmapRows.length"
-                        :assessed="teamAssessedRows.length"
-                        :passed="teamTalentRows.length"
-                        :with-gap="teamFailedRows.length"
+                        :passed="teamBucketCount('passed')"
+                        :failed="teamBucketCount('failed')"
+                        :progress="teamBucketCount('progress')"
+                        :not-started="teamBucketCount('notstarted')"
+                        :pending-review="0"
+                        :top-failing="teamTopFailing"
+                        :active-key="teamFilter"
+                        @select="teamFilter = $event"
                     />
 
                     <div v-if="teamHeatmapRows.length === 0" class="card team-dashboard-empty">
@@ -1457,6 +1458,9 @@ const logout = () => router.post(route('logout'));
                                     <div>
                                         <div class="ct">รายชื่อทีม</div>
                                     </div>
+                                    <button v-if="teamFilter !== 'all'" type="button" class="team-filter-reset" @click="teamFilter = 'all'">
+                                        {{ teamFilterLabel }} ✕
+                                    </button>
                                 </div>
                                 <div v-if="paginatedTeamGapRows.length" class="team-member-list">
                                     <button
@@ -1554,13 +1558,7 @@ const logout = () => router.post(route('logout'));
                     <template v-if="activePage === 'dh-assess'">
                         <header class="assessment-hub-header">
                             <div class="assessment-hub-copy">
-                                <span>งานที่ได้รับมอบหมาย</span>
                                 <h1>อนุมัติการประเมิน</h1>
-                                <p>พิจารณาหัวข้อก่อนเริ่มประเมิน และตรวจผลตามลำดับผู้บังคับบัญชา</p>
-                            </div>
-                            <div class="assessment-queue-status" :class="{ clear: (fcTopicApprovalModule.items?.length || 0) + supervisorPendingRows.length === 0 }">
-                                <span aria-hidden="true"></span>
-                                <strong>{{ (fcTopicApprovalModule.items?.length || 0) + supervisorPendingRows.length === 0 ? 'ไม่มีงานรอดำเนินการ' : `มี ${(fcTopicApprovalModule.items?.length || 0) + supervisorPendingRows.length} รายการรอดำเนินการ` }}</strong>
                             </div>
                         </header>
                         <nav v-if="assessmentApprovalModule.enabled" class="assessment-hub-tabs" aria-label="ประเภทงานอนุมัติ">
@@ -1574,43 +1572,14 @@ const logout = () => router.post(route('logout'));
                 <template v-else-if="activePage === 'dh-assess' && assessmentHubTab === 'results' && assessmentApprovalModule.enabled">
                     <header class="assessment-hub-header">
                         <div class="assessment-hub-copy">
-                            <span>งานที่ได้รับมอบหมาย</span>
                             <h1>อนุมัติการประเมิน</h1>
-                            <p>พิจารณาหัวข้อก่อนเริ่มประเมิน และตรวจผลตามลำดับผู้บังคับบัญชา</p>
-                        </div>
-                        <div class="assessment-queue-status" :class="{ clear: (fcTopicApprovalModule.items?.length || 0) + supervisorPendingRows.length === 0 }">
-                            <span aria-hidden="true"></span>
-                            <strong>{{ (fcTopicApprovalModule.items?.length || 0) + supervisorPendingRows.length === 0 ? 'ไม่มีงานรอดำเนินการ' : `มี ${(fcTopicApprovalModule.items?.length || 0) + supervisorPendingRows.length} รายการรอดำเนินการ` }}</strong>
                         </div>
                     </header>
-                    <nav class="assessment-hub-tabs" aria-label="ประเภทงานอนุมัติ">
+                    <nav v-if="fcTopicApprovalModule.enabled" class="assessment-hub-tabs" aria-label="ประเภทงานอนุมัติ">
                         <button type="button" @click="assessmentHubTab = 'topics'"><i aria-hidden="true">1</i><span><strong>หัวข้อการประเมิน</strong><small>ตรวจก่อนเปิดแบบประเมิน</small></span><b>{{ fcTopicApprovalModule.items?.length || 0 }}</b></button>
                         <button type="button" class="active" aria-current="page"><i aria-hidden="true">2</i><span><strong>ผลการประเมิน</strong><small>ตรวจผลและส่งต่อ</small></span><b>{{ supervisorPendingRows.length }}</b></button>
                     </nav>
                     <template v-if="assessmentApprovalModule.enabled">
-                        <section class="assessment-results-overview">
-                            <div>
-                                <h2>ผลการประเมิน</h2>
-                                <p>{{ approvalRoleLabel }}ตรวจผลก่อนอนุมัติและส่งต่อไปยังขั้นตอนถัดไป</p>
-                            </div>
-                            <dl class="assessment-status-summary">
-                                <div class="pending">
-                                    <dt>รอตรวจ</dt>
-                                    <dd>{{ supervisorPendingRows.length }}</dd>
-                                    <small>คน</small>
-                                </div>
-                                <div>
-                                    <dt>อยู่ระหว่างดำเนินการ</dt>
-                                    <dd>{{ supervisorInProgressRows.length }}</dd>
-                                    <small>คน</small>
-                                </div>
-                                <div class="complete">
-                                    <dt>อนุมัติครบแล้ว</dt>
-                                    <dd>{{ supervisorApprovedRows.length }}</dd>
-                                    <small>คน</small>
-                                </div>
-                            </dl>
-                        </section>
 
                         <div v-if="activePage === 'dh-fc-topic-approval'" class="card supervisor-approval-card mb16">
                             <div class="team-card-head">
@@ -1710,99 +1679,53 @@ const logout = () => router.post(route('logout'));
                             </div>
                         </div>
 
-                        <section class="assessment-list-section">
-                            <header class="assessment-list-head">
-                                <div>
-                                    <h3>รอคุณประเมิน</h3>
-                                    <p>รายการที่มาถึงลำดับของคุณและดำเนินการได้ทันที</p>
+                        <div class="approval-workspace">
+                        <aside class="approval-side">
+                            <div class="assessment-queue-toolbar">
+                                <div class="assessment-filters" role="group" aria-label="กรองตามสถานะ">
+                                    <button
+                                        v-for="filter in assessmentFilters"
+                                        :key="filter.key"
+                                        type="button"
+                                        :class="{ active: assessmentFilter === filter.key, attention: filter.key === 'pending' && filter.count > 0 }"
+                                        :aria-pressed="assessmentFilter === filter.key"
+                                        @click="assessmentFilter = filter.key"
+                                    >
+                                        {{ filter.label }} <b>{{ filter.count }}</b>
+                                    </button>
                                 </div>
-                                <span>{{ supervisorPendingRows.length }} รายการ</span>
-                            </header>
-                            <div v-if="supervisorPendingRows.length === 0" class="assessment-empty-state">
-                                <span aria-hidden="true">✓</span>
-                                <div><strong>ไม่มีผลการประเมินรอตรวจ</strong><p>เมื่อมีรายการมาถึงลำดับของคุณ ระบบจะแสดงที่นี่</p></div>
+                                <input v-model="assessmentSearch" class="inp assessment-search" type="search" placeholder="ค้นหาชื่อ / ตำแหน่ง" aria-label="ค้นหาในรายการ" />
                             </div>
-                            <div v-else class="team-table-wrap approval-table-wrap">
-                                <table class="team-table approval-table">
-                                    <thead>
-                                        <tr>
-                                            <th>ชื่อ-นามสกุล</th>
-                                            <th>ตำแหน่ง</th>
-                                            <th>วันที่ส่งประเมิน</th>
-                                            <th>สถานะ</th>
-                                            <th><span class="sr-only">ดำเนินการ</span></th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        <tr
-                                            v-for="person in supervisorPendingRows"
-                                            :key="person.sso"
-                                            :class="{ selected: selectedSupervisorApproval?.sso === person.sso, disabled: !person.hasReviewableCompetencies }"
-                                            @click="openSupervisorApprovalModal(person)"
-                                        >
-                                            <td>
-                                                <div class="person-cell">
-                                                    <button class="review-person-link" type="button" @click.stop="openSupervisorApprovalModal(person)">{{ `${person.t || ''}${person.n}` }}</button>
-                                                    <small>{{ approvalOrganizationFor(person) }}</small>
-                                                </div>
-                                            </td>
-                                            <td>{{ person.p || '-' }}</td>
-                                            <td>{{ person.hasSubmittedAssessment ? person.submittedAt : '-' }}</td>
-                                            <td><span class="b" :class="person.statusMeta.cls">{{ person.statusMeta.label }}</span></td>
-                                            <td><button class="assessment-row-action" type="button" @click.stop="openSupervisorApprovalModal(person)">ตรวจผล</button></td>
-                                        </tr>
-                                    </tbody>
-                                </table>
+                            <div v-if="assessmentRows.length === 0" class="assessment-empty-state" :class="{ 'muted-state': assessmentFilter !== 'pending' }">
+                                <span aria-hidden="true">{{ assessmentFilter === 'pending' ? '✓' : '–' }}</span>
+                                <div><strong>{{ assessmentSearch.trim() ? 'ไม่พบรายการที่ค้นหา' : assessmentEmptyText[0] }}</strong><p>{{ assessmentSearch.trim() ? 'ลองเปลี่ยนคำค้นหาหรือตัวกรองสถานะ' : assessmentEmptyText[1] }}</p></div>
                             </div>
-                        </section>
+                            <ul v-else class="approval-people">
+                                <li v-for="(person, personIndex) in assessmentRows" :key="`assessment-${person.sso}`">
+                                    <button
+                                        type="button"
+                                        class="approval-person"
+                                        :class="{ on: selectedSupervisorApproval?.sso === person.sso, pending: isPendingAssessmentReview(person) }"
+                                        :aria-current="selectedSupervisorApproval?.sso === person.sso ? 'true' : undefined"
+                                        @click="pickApprovalPerson(person)"
+                                    >
+                                        <span class="assessment-avatar" aria-hidden="true">{{ personIndex + 1 }}</span>
+                                        <span class="approval-person-body">
+                                            <strong>{{ `${person.t || ''}${person.n}` }}</strong>
+                                            <small>{{ person.p || '-' }} · {{ approvalOrganizationFor(person) }}</small>
+                                            <span class="approval-person-meta">
+                                                <span class="b" :class="person.statusMeta.cls">{{ person.statusMeta.label }}</span>
+                                                <em v-if="person.hasSubmittedAssessment">ส่งเมื่อ {{ person.submittedAt }}</em>
+                                            </span>
+                                        </span>
+                                    </button>
+                                </li>
+                            </ul>
+                        </aside>
 
-                        <section class="assessment-list-section secondary">
-                            <header class="assessment-list-head">
-                                <div>
-                                    <h3>ติดตามสถานะ</h3>
-                                    <p>สมาชิกในสายของคุณที่ยังไม่ถึงคิวตรวจ กำลังแก้ไข หรือดำเนินการแล้ว</p>
-                                </div>
-                                <span>{{ supervisorTrackingRows.length }} รายการ</span>
-                            </header>
-                            <div v-if="supervisorTrackingRows.length === 0" class="assessment-empty-state muted-state">
-                                <span aria-hidden="true">–</span>
-                                <div><strong>ยังไม่มีรายการติดตาม</strong><p>รายการที่ผ่านการดำเนินการจะแสดงพร้อมสถานะล่าสุดที่นี่</p></div>
-                            </div>
-                            <div v-else class="team-table-wrap approval-table-wrap">
-                                <table class="team-table approval-table">
-                                    <thead>
-                                        <tr>
-                                            <th>ชื่อ-นามสกุล</th>
-                                            <th>ตำแหน่ง</th>
-                                            <th>วันที่อัปเดต</th>
-                                            <th>สถานะปัจจุบัน</th>
-                                            <th><span class="sr-only">ดำเนินการ</span></th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        <tr
-                                            v-for="person in supervisorTrackingRows"
-                                            :key="`tracking-${person.sso}`"
-                                            :class="{ selected: selectedSupervisorApproval?.sso === person.sso }"
-                                            @click="openSupervisorApprovalModal(person)"
-                                        >
-                                            <td>
-                                                <div class="person-cell">
-                                                    <strong>{{ `${person.t || ''}${person.n}` }}</strong>
-                                                    <small>{{ approvalOrganizationFor(person) }}</small>
-                                                </div>
-                                            </td>
-                                            <td>{{ person.p || '-' }}</td>
-                                            <td>{{ person.hasSubmittedAssessment ? person.submittedAt : '-' }}</td>
-                                            <td><span class="b" :class="person.statusMeta.cls">{{ person.statusMeta.label }}</span></td>
-                                            <td><button class="assessment-row-action secondary" type="button" @click.stop="openSupervisorApprovalModal(person)">ดูรายละเอียด</button></td>
-                                        </tr>
-                                    </tbody>
-                                </table>
-                            </div>
-                        </section>
+                        <div ref="approvalPanelRef" class="approval-panel">
 
-                        <div v-if="selectedSupervisorApproval" class="approval-modal-backdrop" @click.self="closeSupervisorApprovalModal">
+                        <div v-if="selectedSupervisorApproval" class="approval-panel-wrap">
                             <div class="approval-modal">
                                 <div class="approval-modal-head">
                                     <div>
@@ -1896,6 +1819,13 @@ const logout = () => router.post(route('logout'));
                             </div>
                         </div>
 
+                        <div v-else class="approval-placeholder">
+                            <strong>เลือกบุคลากรทางซ้ายเพื่อตรวจผลการประเมิน</strong>
+                            <span>ผลการประเมินรายสมรรถนะ อนุมัติหรือส่งกลับจะแสดงที่นี่</span>
+                        </div>
+                        </div>
+                        </div>
+
                         <div v-if="selectedSupervisorCompetency" class="competency-detail-backdrop" @click.self="closeSupervisorCompetencyModal">
                             <section class="competency-detail-modal" role="dialog" aria-modal="true">
                                 <header class="competency-detail-head">
@@ -1946,27 +1876,31 @@ const logout = () => router.post(route('logout'));
                                         open
                                     >
                                         <summary>
-                                            ประวัติการพิจารณา {{ selectedSupervisorCompetency.reviewHistory.length }} รายการ
+                                            <span class="assessment-history-title">ประวัติการพิจารณา</span>
+                                            <b>{{ selectedSupervisorCompetency.reviewHistory.length }} รายการ</b>
+                                            <i class="assessment-history-chevron" aria-hidden="true"></i>
                                         </summary>
-                                        <div
-                                            v-for="review in selectedSupervisorCompetency.reviewHistory"
-                                            :key="`${review.reviewerId}-${review.reviewStep}-${review.submittedAt}`"
-                                            class="assessment-history-row"
-                                        >
-                                            <strong>
-                                                {{ review.reviewerName || 'ไม่พบชื่อผู้พิจารณา' }}
-                                                <span
-                                                    class="assessment-review-decision"
-                                                    :class="review.decision === 'approved' ? 'is-approved' : 'is-returned'"
-                                                >
-                                                    {{ review.decision === 'approved' ? 'อนุมัติ' : 'ส่งกลับ' }}
-                                                </span>
-                                            </strong>
-                                            <span>
-                                                ผู้พิจารณาลำดับที่ {{ review.reviewStep || '-' }} · {{ review.submittedAt || '-' }}
-                                            </span>
-                                            <p v-if="review.comment">{{ review.comment }}</p>
-                                        </div>
+                                        <ol class="assessment-history-list">
+                                            <li
+                                                v-for="review in selectedSupervisorCompetency.reviewHistory"
+                                                :key="review.id || `${review.reviewerId}-${review.reviewStep}-${review.submittedAt}`"
+                                                class="assessment-history-row"
+                                                :class="review.decision === 'approved' ? 'is-approved' : 'is-returned'"
+                                            >
+                                                <span class="assessment-history-dot" aria-hidden="true">{{ review.decision === 'approved' ? '✓' : '↩' }}</span>
+                                                <div class="assessment-history-body">
+                                                    <div class="assessment-history-head">
+                                                        <strong>{{ review.reviewerName || 'ไม่พบชื่อผู้พิจารณา' }}</strong>
+                                                        <span class="assessment-review-decision" :class="review.decision === 'approved' ? 'is-approved' : 'is-returned'">
+                                                            {{ review.decision === 'approved' ? 'อนุมัติ' : (review.decision === 'evidence_requested' ? 'ขอหลักฐาน' : 'ส่งกลับ') }}
+                                                        </span>
+                                                    </div>
+                                                    <small>ผู้พิจารณาลำดับที่ {{ review.reviewStep || '-' }} <i>·</i> {{ review.submittedAt || '-' }}</small>
+                                                    <p v-if="review.comment">{{ review.comment }}</p>
+                                                    <p v-else class="is-empty">ไม่มีความคิดเห็น</p>
+                                                </div>
+                                            </li>
+                                        </ol>
                                     </details>
 
                                     <section
@@ -2023,7 +1957,7 @@ const logout = () => router.post(route('logout'));
                                     </article>
 
                                     <div class="approval-comment-box">
-                                        <div class="fs12 fw8">ความคิดเห็นของผู้ประเมิน</div>
+                                        <div class="fs12 fw8">ความคิดเห็นของผู้รับการประเมิน</div>
                                         <div>{{ selectedSupervisorCompetency.note || 'ไม่มีความคิดเห็น' }}</div>
                                     </div>
                                     <label v-if="canDecideSupervisorCompetency(selectedSupervisorCompetency)" class="approval-reviewer-comment">
@@ -2263,6 +2197,9 @@ const logout = () => router.post(route('logout'));
 </template>
 
 <style scoped>
+.idp-team-overview { display: grid; gap: 12px; margin-top: 8px; }
+.idp-team-overview-head { display: flex; align-items: center; gap: 10px; }
+.idp-team-overview-head h2 { margin: 0; color: #1f2d28; font-size: 18px; font-weight: 800; }
 .returned-for-review { border-color: #fecaca; background: #fef2f2; }
 .level-evidence-list { display: grid; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; }
 .level-evidence-list li { display: flex; align-items: center; gap: 10px; min-width: 0; }
@@ -2537,10 +2474,10 @@ const logout = () => router.post(route('logout'));
     justify-content: space-between;
     min-height: 34px;
     padding: 6px 9px;
-    border: 1px solid oklch(89% 0.012 165);
+    border: 1px solid oklch(89% 0 0);
     border-radius: 7px;
-    background: oklch(98.5% 0.005 165);
-    color: oklch(50% 0.025 165);
+    background: oklch(98.5% 0 0);
+    color: oklch(50% 0 0);
     font: inherit;
     font-size: 10px;
     font-weight: 800;
@@ -2549,13 +2486,13 @@ const logout = () => router.post(route('logout'));
 
 .team-member-filter button:hover,
 .team-member-filter button.active {
-    border-color: oklch(75% 0.07 165);
-    background: oklch(94% 0.035 165);
-    color: oklch(42% 0.1 165);
+    border-color: oklch(75% 0 0);
+    background: oklch(94% 0 0);
+    color: oklch(42% 0 0);
 }
 
 .team-member-filter button:focus-visible {
-    outline: 2px solid oklch(55% 0.12 165);
+    outline: 2px solid oklch(55% 0 0);
     outline-offset: 1px;
 }
 
@@ -2565,14 +2502,14 @@ const logout = () => router.post(route('logout'));
     height: 22px;
     place-items: center;
     border-radius: 999px;
-    background: oklch(91% 0.015 165);
-    color: oklch(48% 0.03 165);
+    background: oklch(91% 0 0);
+    color: oklch(48% 0 0);
     font-size: 10px;
 }
 
 .team-member-filter button.active span {
-    background: oklch(55% 0.12 165);
-    color: oklch(98% 0.01 165);
+    background: oklch(55% 0 0);
+    color: oklch(98% 0 0);
 }
 
 .team-member-tools .team-gap-search {
@@ -2612,16 +2549,16 @@ const logout = () => router.post(route('logout'));
 }
 
 .team-member-row:hover {
-    background: #f0f6f4;
+    background: var(--color-page);
 }
 
 .team-member-row.selected {
-    border-color: #acd0c5;
-    background: #eaf5f1;
+    border-color: #c9ced3;
+    background: #eceef0;
 }
 
 .team-member-row:focus-visible {
-    outline: 2px solid #39725d;
+    outline: 2px solid var(--color-focus);
     outline-offset: 1px;
 }
 
@@ -2631,8 +2568,8 @@ const logout = () => router.post(route('logout'));
     height: 38px;
     place-items: center;
     border-radius: 50%;
-    background: #dcebe6;
-    color: #245f50;
+    background: #e2e5e8;
+    color: var(--color-text-secondary);
     font-size: 13px;
     font-weight: 900;
 }
@@ -2756,9 +2693,9 @@ const logout = () => router.post(route('logout'));
     align-items: stretch;
     flex: 0 0 auto;
     overflow: hidden;
-    border: 1px solid oklch(89% 0.012 165);
+    border: 1px solid oklch(89% 0 0);
     border-radius: 9px;
-    background: oklch(98.5% 0.004 165);
+    background: oklch(98.5% 0 0);
 }
 
 .team-selected-metrics > span {
@@ -2770,17 +2707,17 @@ const logout = () => router.post(route('logout'));
 }
 
 .team-selected-metrics > span + span {
-    border-left: 1px solid oklch(89% 0.012 165);
+    border-left: 1px solid oklch(89% 0 0);
 }
 
 .team-selected-metrics small {
-    color: oklch(59% 0.018 165);
+    color: oklch(59% 0 0);
     font-size: 9px;
     font-weight: 700;
 }
 
 .team-selected-metrics strong {
-    color: oklch(32% 0.025 165);
+    color: oklch(32% 0 0);
     font-size: 14px;
 }
 
@@ -2810,6 +2747,7 @@ const logout = () => router.post(route('logout'));
     align-items: center;
     gap: 10px;
     min-width: 600px;
+    padding-inline: 14px;
 }
 
 .team-competency-list-head {
@@ -2831,8 +2769,8 @@ const logout = () => router.post(route('logout'));
 }
 
 .team-competency-row.pending {
-    background: oklch(98% 0.005 165);
-    color: oklch(57% 0.018 165);
+    background: var(--color-page);
+    color: var(--color-text-secondary);
 }
 
 .team-competency-row > .b {
@@ -2898,8 +2836,8 @@ const logout = () => router.post(route('logout'));
 }
 
 .team-result-status.not-started {
-    background: oklch(94% 0.008 165);
-    color: oklch(51% 0.02 165);
+    background: oklch(94% 0 0);
+    color: oklch(48% 0 0);
 }
 
 .team-assessment-pending {
@@ -3281,53 +3219,125 @@ const logout = () => router.post(route('logout'));
 
 .assessment-review-history {
     border: 1px solid #d9e3ec;
-    border-radius: 8px;
-    background: #f8fafc;
-    padding: 12px 16px;
+    border-radius: 10px;
+    background: #fff;
+    padding: 0;
+    overflow: hidden;
 }
 
 .assessment-review-history summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 16px;
+    background: #f8fafc;
     color: #344054;
     font-size: 15px;
     font-weight: 900;
     cursor: pointer;
 }
 
-.assessment-history-row {
+.assessment-review-history summary { list-style: none; user-select: none; }
+.assessment-review-history summary::-webkit-details-marker { display: none; }
+.assessment-review-history summary:hover { background: #f1f5f9; }
+.assessment-history-title { flex: 1; }
+.assessment-history-chevron {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    margin: 0 4px 3px 0;
+    border-right: 2px solid #667085;
+    border-bottom: 2px solid #667085;
+    transform: rotate(45deg);
+    transition: transform .18s ease, margin .18s ease;
+}
+.assessment-review-history[open] .assessment-history-chevron { margin: 3px 4px 0 0; transform: rotate(-135deg); }
+.assessment-review-history[open] summary { border-bottom: 1px solid #e2e7ec; }
+
+.assessment-review-history summary b {
+    border: 1px solid #d9e3ec;
+    border-radius: 999px;
+    background: #fff;
+    padding: 2px 10px;
+    color: var(--text3);
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.assessment-history-list {
     display: grid;
-    gap: 5px;
-    padding: 14px 0;
-    border-top: 1px solid #e2e7ec;
+    margin: 0;
+    padding: 6px 16px 10px;
+    list-style: none;
 }
 
-.assessment-history-row:first-of-type {
-    margin-top: 12px;
+.assessment-history-row {
+    position: relative;
+    display: grid;
+    grid-template-columns: 30px minmax(0, 1fr);
+    gap: 12px;
+    padding: 10px 0;
 }
 
-.assessment-history-row strong {
+.assessment-history-row:not(:last-child)::before {
+    content: '';
+    position: absolute;
+    top: 42px;
+    bottom: -2px;
+    left: 14px;
+    width: 2px;
+    background: #e2e7ec;
+}
+
+.assessment-history-dot {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    font-size: 14px;
+    font-weight: 900;
+}
+
+.assessment-history-row.is-approved .assessment-history-dot { background: #dcfae6; color: #067647; }
+.assessment-history-row.is-returned .assessment-history-dot { background: #fee4e2; color: #b42318; }
+
+.assessment-history-body { display: grid; gap: 3px; min-width: 0; }
+
+.assessment-history-head {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: 8px;
-    color: var(--text);
-    font-size: 15px;
 }
 
-.assessment-history-row > span,
-.assessment-history-row p {
-    margin: 0;
-    color: var(--text3);
+.assessment-history-head strong { color: var(--text); font-size: 15px; }
+
+.assessment-history-body small { color: var(--text3); font-size: 13px; }
+.assessment-history-body small i { margin: 0 3px; font-style: normal; }
+
+.assessment-history-body p {
+    margin: 6px 0 0;
+    border-left: 3px solid #d0d5dd;
+    border-radius: 0 6px 6px 0;
+    background: #f8fafc;
+    padding: 8px 12px;
+    color: var(--text2);
     font-size: 14px;
+    line-height: 1.6;
 }
+
+.assessment-history-body p.is-empty { border-left-color: #e4e7ec; background: transparent; padding: 2px 12px; color: var(--text3); font-size: 13px; font-style: italic; }
 
 .assessment-review-decision {
     display: inline-flex;
     align-items: center;
-    min-height: 24px;
+    min-height: 22px;
     padding: 2px 10px;
     border: 1px solid;
     border-radius: 999px;
-    font-size: 13px;
+    font-size: 12px;
     font-weight: 900;
     line-height: 1;
 }
@@ -3430,16 +3440,16 @@ const logout = () => router.post(route('logout'));
 .assessment-workflow-list li.is-complete > b { color: #15803d; }
 
 .assessment-workflow-list li.is-active {
-    border-color: #fed7aa;
-    background: #fff7ed;
+    border-color: #d4e9f7;
+    background: #f0f8fe;
 }
 
 .assessment-workflow-list li.is-active .assessment-workflow-marker {
-    background: #ea580c;
-    color: #fff;
+    background: #5ab0e0;
+    color: #10344b;
 }
 
-.assessment-workflow-list li.is-active > b { color: #c2410c; }
+.assessment-workflow-list li.is-active > b { color: #2b6e99; }
 
 .assessment-workflow-list li.is-returned {
     border-color: #fecaca;
@@ -3457,7 +3467,7 @@ const logout = () => router.post(route('logout'));
     min-height: max-content;
     flex-shrink: 0;
     overflow: hidden;
-    border: 1px solid #e1d8d2;
+    border: 1px solid #d4e9f7;
     border-radius: 10px;
     background: #fff;
 }
@@ -3468,8 +3478,8 @@ const logout = () => router.post(route('logout'));
     justify-content: space-between;
     gap: 14px;
     min-height: 58px;
-    border-bottom: 1px solid #eadfd9;
-    background: #fff3ed;
+    border-bottom: 1px solid #d4e9f7;
+    background: #f0f8fe;
     padding: 12px 16px;
 }
 
@@ -3479,7 +3489,7 @@ const logout = () => router.post(route('logout'));
 }
 
 .detail-level-card > header strong {
-    color: #b93d28;
+    color: #2b6e99;
     font-size: 14px;
 }
 
@@ -3501,18 +3511,22 @@ const logout = () => router.post(route('logout'));
 .detail-level-card > header b.partial { border-color: #fed7aa; background: #fff7ed; color: #b45309; }
 .detail-indicator-list { display: block; width: 100%; background: #fff; padding: 0 12px 12px; }
 .reviewer-indicator-row { display: grid; grid-template-columns: 18px minmax(0, 1fr); align-items: start; gap: 12px; border-bottom: 1px solid #edf0f2; background: #fff; padding: 12px 8px; color: var(--text); }
-.reviewer-indicator-row.selected { background: #fff8f5; }
+.reviewer-indicator-row.selected { background: #f7fbfe; }
 .reviewer-indicator-row.editable { cursor: pointer; }
 .reviewer-indicator-row.disabled { cursor: default; }
 .reviewer-indicator-row input,
-.reviewer-indicator-row > span:first-child { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--color-primary); }
+.reviewer-indicator-row > span:first-child { width: 18px; height: 18px; margin: 1px 0 0; accent-color: #5ab0e0; }
 .reviewer-indicator-row > span:first-child { display: grid; place-items: center; border: 1px solid #d6dbe0; border-radius: 5px; color: #fff; font-size: 11px; font-weight: 900; }
-.reviewer-indicator-row.selected > span:first-child { border-color: var(--color-primary); background: var(--color-primary); }
+.reviewer-indicator-row.selected > span:first-child { border-color: #5ab0e0; background: #5ab0e0; }
 .reviewer-indicator-copy { display: grid; gap: 4px; min-width: 0; }
 .reviewer-indicator-copy strong { color: var(--text); font-size: 12px; font-weight: 900; }
 .reviewer-indicator-copy small { color: var(--text2); font-size: 13px; line-height: 1.6; }
 .reviewer-indicator-row.disabled .reviewer-indicator-copy small { color: var(--color-disabled-text); }
 
+.competency-detail-actions .btn-t { border-color: #5ab0e0; background: #5ab0e0; color: #10344b; font-weight: 800; }
+.competency-detail-actions .btn-t:hover:not(:disabled) { border-color: #459fd2; background: #459fd2; color: #10344b; }
+.competency-detail-actions .btn-r { border-color: #cbd5e1; background: #fff; color: #475569; }
+.competency-detail-actions .btn-r:hover:not(:disabled) { border-color: #94a3b8; background: #f1f5f9; }
 .competency-detail-actions {
     display: flex;
     flex: 0 0 auto;
@@ -4582,29 +4596,22 @@ const logout = () => router.post(route('logout'));
 .review-person-link { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; border: 0; padding: 0; background: transparent; color: #263d35; text-align: left; font: inherit; font-weight: 800; cursor: pointer; }
 .review-person-link:focus-visible { outline: 2px solid #39725d; outline-offset: 4px; }
 @media (max-width: 900px) { .supervisor-approval-card .approval-table { min-width: 700px; } }
-.idp-team-head { margin-bottom: 14px; }
-.idp-workspace { overflow: hidden; border: 1px solid #d5dfdb; border-radius: 12px; background: #fff; box-shadow: 0 5px 20px rgba(35, 67, 57, .05); }
-.idp-mode-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; border-bottom: 1px solid #dce5e1; background: #f6f8f7; }
-.idp-mode-tabs button { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 76px; border: 0; background: transparent; padding: 14px 22px; color: #65736d; font: inherit; text-align: left; cursor: pointer; transition: background-color .18s ease, color .18s ease; }
-.idp-mode-tabs button + button { border-left: 1px solid #dce5e1; }
-.idp-mode-tabs button::after { position: absolute; right: 0; bottom: -1px; left: 0; height: 3px; background: transparent; content: ''; }
-.idp-mode-tabs button:hover { background: #eef5f2; color: #2d5145; }
-.idp-mode-tabs button.active { background: #fff; color: #1f6956; }
+.idp-workspace { display: grid; gap: 14px; }
+.idp-mode-tabs { display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid #dce5e1; }
+.idp-mode-tabs button { position: relative; display: inline-flex; align-items: center; gap: 8px; flex: 0 0 auto; min-height: 42px; border: 0; background: transparent; padding: 8px 14px; color: #65736d; font: inherit; font-size: 14px; font-weight: 600; white-space: nowrap; cursor: pointer; transition: color .15s ease; }
+.idp-mode-tabs button::after { position: absolute; right: 8px; bottom: -1px; left: 8px; height: 2px; background: transparent; content: ''; }
+.idp-mode-tabs button:hover { color: #2d5145; }
+.idp-mode-tabs button.active { color: #1f6956; }
 .idp-mode-tabs button.active::after { background: var(--color-primary); }
-.idp-mode-tabs button:focus-visible { z-index: 1; outline: 3px solid var(--color-focus); outline-offset: -3px; }
-.idp-tab-copy { display: grid; gap: 3px; }
-.idp-tab-copy strong { font-size: 16px; line-height: 1.35; }
-.idp-tab-copy small { color: #7a8782; font-size: 12px; font-weight: 600; line-height: 1.45; }
-.idp-tab-meta { display: flex; align-items: center; gap: 8px; }
-.idp-tab-pending { border-radius: 16px; background: #fff0cf; padding: 6px 9px; color: #925b08; font-size: 11px; font-weight: 900; white-space: nowrap; }
-.idp-tab-overdue { border-radius: 16px; background: #fff0ed; padding: 6px 9px; color: #ad3929; font-size: 11px; font-weight: 900; white-space: nowrap; }
-.idp-tab-count { display: grid; flex: 0 0 auto; place-items: center; min-width: 32px; height: 32px; border-radius: 16px; background: #e5ebe8; padding: 0 9px; color: #5f6d67; font-size: 13px; font-weight: 900; }
+.idp-mode-tabs button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; border-radius: 6px; }
+.idp-tab-copy strong { font-size: 14px; line-height: 1.35; }
+.idp-tab-meta { display: flex; align-items: center; gap: 6px; }
+.idp-tab-overdue { border-radius: 12px; background: #fff0ed; padding: 2px 8px; color: #ad3929; font-size: 11px; font-weight: 800; white-space: nowrap; }
+.idp-tab-count { display: grid; flex: 0 0 auto; place-items: center; min-width: 22px; height: 22px; border-radius: 11px; background: #e5ebe8; padding: 0 7px; color: #5f6d67; font-size: 12px; font-weight: 800; }
 .idp-tab-count.pending { background: #fff0cf; color: #925b08; }
 .idp-mode-tabs button.active .idp-tab-count { background: #dff1ea; color: #176d57; }
 .idp-mode-tabs button.active .idp-tab-count.pending { background: #ffedc2; color: #8b5405; }
-.idp-tab-panel { padding: 16px; background: #f8faf9; }
-.idp-tab-panel > :first-child { margin-top: 0; }
-.idp-tab-panel > :last-child { margin-bottom: 0; }
+.idp-tab-panel { min-width: 0; }
 .assessment-approval-hub {
     display: block;
 }
@@ -4753,59 +4760,6 @@ const logout = () => router.post(route('logout'));
     font-size: 11px;
     font-weight: 600;
 }
-.assessment-results-overview {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 28px;
-    margin-bottom: 18px;
-    border: 1px solid #dbe3ec;
-    border-radius: 12px;
-    background: #fff;
-    padding: 16px 20px;
-}
-.assessment-results-overview h2 {
-    margin: 0;
-    color: #1f2937;
-    font-size: 17px;
-}
-.assessment-results-overview p {
-    margin: 4px 0 0;
-    color: #64748b;
-    font-size: 12px;
-}
-.assessment-status-summary {
-    display: flex;
-    flex: 0 0 auto;
-    margin: 0;
-}
-.assessment-status-summary > div {
-    display: grid;
-    grid-template-columns: auto auto;
-    align-items: baseline;
-    min-width: 125px;
-    padding: 2px 18px;
-    border-left: 1px solid #dbe3ec;
-}
-.assessment-status-summary dt {
-    grid-column: 1 / -1;
-    color: #64748b;
-    font-size: 11px;
-    font-weight: 800;
-}
-.assessment-status-summary dd {
-    margin: 2px 5px 0 0;
-    color: #334155;
-    font-size: 21px;
-    font-weight: 900;
-    line-height: 1;
-}
-.assessment-status-summary small {
-    color: #64748b;
-    font-size: 10px;
-}
-.assessment-status-summary .pending dd { color: oklch(55% .13 67); }
-.assessment-status-summary .complete dd { color: oklch(49% .11 150); }
 .assessment-list-section {
     overflow: hidden;
     margin-bottom: 16px;
@@ -4881,31 +4835,69 @@ const logout = () => router.post(route('logout'));
 .assessment-empty-state strong { color: oklch(36% .018 165); font-size: 13px; }
 .assessment-empty-state p { margin: 3px 0 0; color: oklch(62% .014 165); font-size: 11px; }
 .assessment-empty-state.muted-state > span { background: oklch(93% .01 165); color: oklch(58% .015 165); }
+/* assessment approval hub: compact header, segmented tabs, one filterable list */
+.assessment-hub-header { padding: 4px 2px 14px; border-bottom: 0; }
+.assessment-hub-copy h1 { font-size: 24px; }
+.assessment-hub-tabs { display: inline-flex; gap: 4px; margin: 0 0 16px; padding: 4px; border-radius: 12px; }
+.assessment-hub-tabs button { display: inline-flex; align-items: center; gap: 8px; min-height: 0; padding: 8px 14px; }
+.assessment-hub-tabs button > i, .assessment-hub-tabs button small { display: none; }
+.assessment-hub-tabs button b { min-width: 24px; height: 24px; padding: 0 7px; }
+.assessment-queue-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 12px 14px; border-bottom: 1px solid #dbe3ec; }
+.assessment-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.assessment-filters button { display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border: 1px solid #dbe3ec; border-radius: 999px; background: #fff; color: #475569; font: inherit; font-size: 13px; font-weight: 800; cursor: pointer; }
+.assessment-filters button:hover { border-color: #94a3b8; }
+.assessment-filters button b { min-width: 22px; padding: 0 6px; border-radius: 999px; background: #f1f5f9; color: #64748b; font-size: 12px; text-align: center; }
+.assessment-filters button.active { border-color: #2563eb; background: #eff6ff; color: #1d4ed8; }
+.assessment-filters button.active b { background: #dbeafe; color: #1d4ed8; }
+.assessment-filters button.attention:not(.active) b { background: #fff0cf; color: #925b08; }
+.assessment-search { width: 260px; max-width: 100%; }
+.assessment-queue .approval-table-wrap { position: relative; overflow-x: auto; }
+.assessment-person { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.assessment-avatar { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 999px; background: #e0e7ff; color: #3730a3; font-weight: 900; }
+.assessment-queue .approval-table tbody tr.is-pending td:first-child { box-shadow: inset 3px 0 0 #f59e0b; }
+.assessment-queue .approval-table tbody tr.is-pending .assessment-avatar { background: #fef3c7; color: #92400e; }
+@media (max-width: 620px) {
+    .assessment-hub-tabs { display: flex; width: 100%; }
+    .assessment-hub-tabs button { flex: 1; justify-content: center; }
+    .assessment-search { width: 100%; }
+}
+/* approval hub: people list on the left, review panel on the right */
+.approval-workspace { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 16px; align-items: start; }
+.approval-side { position: sticky; top: 12px; overflow: hidden; border: 1px solid #dbe3ec; border-radius: 12px; background: #fff; }
+.approval-side .assessment-queue-toolbar { display: grid; gap: 10px; padding: 12px; }
+.approval-side .assessment-search { width: 100%; }
+.approval-people { margin: 0; padding: 6px; list-style: none; display: grid; gap: 4px; max-height: calc(100vh - 260px); overflow-y: auto; }
+.approval-person { display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 10px 12px; border: 1px solid transparent; border-radius: 10px; background: transparent; font: inherit; text-align: left; cursor: pointer; }
+.approval-person:hover { background: #f8fafc; }
+.approval-person.on { border-color: #93c5fd; background: #eff6ff; }
+.approval-person.pending:not(.on) { box-shadow: inset 3px 0 0 #f59e0b; }
+.approval-person.pending .assessment-avatar { background: #fef3c7; color: #92400e; }
+.approval-person-body { display: grid; gap: 3px; min-width: 0; }
+.approval-person-body strong { color: #1f2937; font-size: 14px; }
+.approval-person-body small { color: #64748b; font-size: 12px; line-height: 1.35; }
+.approval-person-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 2px; }
+.approval-person-meta em { color: #94a3b8; font-size: 11px; font-style: normal; }
+.approval-panel { min-width: 0; }
+.approval-panel-wrap .approval-modal { width: 100%; max-height: none; overflow: visible; box-shadow: none; border-color: #dbe3ec; border-radius: 12px; }
+.approval-panel-wrap .approval-modal-body { overflow: visible; }
+.approval-placeholder { display: grid; gap: 6px; place-content: center; justify-items: center; min-height: 320px; padding: 24px; border: 1.5px dashed #cbd5e1; border-radius: 12px; background: #f8fafc; color: #94a3b8; text-align: center; }
+.approval-placeholder strong { color: #64748b; font-size: 15px; }
+@media (max-width: 900px) {
+    .approval-workspace { grid-template-columns: 1fr; }
+    .approval-side { position: static; }
+    .approval-people { max-height: 320px; }
+}
+.team-filter-reset { padding: 4px 10px; border: 1px solid #93c5fd; border-radius: 999px; background: #eff6ff; color: #1d4ed8; font: inherit; font-size: 12px; font-weight: 800; cursor: pointer; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
 @media (max-width: 900px) {
     .assessment-hub-header {
         align-items: flex-start;
         padding-top: 2px;
     }
-    .assessment-results-overview {
-        align-items: stretch;
-        flex-direction: column;
-        gap: 14px;
-    }
-    .assessment-status-summary {
-        border-top: 1px solid oklch(88% .012 165);
-        padding-top: 14px;
-    }
-    .assessment-status-summary > div:first-child { border-left: 0; padding-left: 0; }
     .assessment-list-section .approval-table { min-width: 720px; }
     .assessment-hub-tabs {
         gap: 5px;
     }
-    .idp-mode-tabs button { min-height: 68px; padding: 12px 14px; }
-    .idp-tab-copy strong { font-size: 15px; }
-    .idp-tab-copy small { display: none; }
-    .idp-tab-pending { padding: 5px 7px; font-size: 10px; }
-    .idp-tab-panel { padding: 10px; }
 }
 @media (max-width: 620px) {
     .assessment-hub-header {
@@ -4915,11 +4907,7 @@ const logout = () => router.post(route('logout'));
     }
     .assessment-queue-status { align-self: flex-start; }
     .assessment-hub-tabs { grid-template-columns: 1fr; }
-    .assessment-status-summary { display: grid; grid-template-columns: repeat(3, 1fr); }
-    .assessment-status-summary > div { min-width: 0; padding-inline: 10px; }
     .assessment-list-head { align-items: flex-start; }
-    .idp-mode-tabs { grid-template-columns: none; grid-auto-columns: minmax(185px, 72vw); grid-auto-flow: column; overflow-x: auto; }
-    .idp-mode-tabs button + button { border-left: 1px solid #dce5e1; }
 }
 .navy-top { border-top: 3px solid var(--navy); }
 .blue-top { border-top: 3px solid var(--blue); }

@@ -24,6 +24,15 @@ const behaviors = computed<Behavior[]>(() => gaps.value.map(gap => ({
 const groups = computed(() => gaps.value.map(gap => ({ gap, rows: behaviors.value.filter(row => row.gapId === gap.id) })));
 const steps = computed(() => props.user?.idpReviewerSteps || []);
 const readiness = computed(() => page.props.facultyIdpReadiness as any);
+// Faculty round whose assessments are not all approved yet: show progress instead of the planner.
+const awaitingAssessment = computed(() => Boolean(readiness.value && !readiness.value.assessmentComplete && !(readiness.value.missingGaps || []).length && (props.idp?.items || []).length === 0));
+const assessmentProgress = computed(() => readiness.value?.assessment || { total: 0, approved: 0, topics: [] });
+const assessmentPercent = computed(() => assessmentProgress.value.total ? Math.round((assessmentProgress.value.approved / assessmentProgress.value.total) * 100) : 0);
+const topicStatusLabel = (status: string) => ({ approved: 'อนุมัติแล้ว', reviewing: 'รอผู้ตรวจ', in_progress: 'กำลังประเมิน', not_started: 'ยังไม่เริ่ม' }[status] || status);
+const alertMessage = computed(() => {
+  if (awaitingAssessment.value) return (readiness.value?.blockers || []).join(', ');
+  return readiness.value && !readiness.value.ready ? readiness.value.message : '';
+});
 const modalRows = ref<Behavior[]>([]);
 const modalMethods = ref<string[]>([]);
 const otherEnabled = ref(false);
@@ -31,7 +40,7 @@ const otherText = ref('');
 const otherInput = ref<HTMLInputElement | null>(null);
 const otherReady = computed(() => otherEnabled.value && Boolean(otherText.value.trim()));
 const modalSelectionCount = computed(() => modalMethods.value.length + (otherReady.value ? 1 : 0));
-const canConfirmMethods = computed(() => modalSelectionCount.value > 0 && (!otherEnabled.value || otherReady.value));
+const canConfirmMethods = computed(() => !otherEnabled.value || otherReady.value);
 const toggleOther = async () => {
   otherEnabled.value = !otherEnabled.value;
   if (otherEnabled.value) { await nextTick(); otherInput.value?.focus(); }
@@ -212,8 +221,12 @@ const confirmMethods = () => {
   if (!canConfirmMethods.value) return;
   const chosen = [...modalMethods.value, ...(otherReady.value ? [`${OTHER_PREFIX}${otherText.value.trim().slice(0, 255)}`] : [])];
   const next = { ...selections.value };
-  for (const row of modalRows.value) next[row.key] = chosen;
-  ticked.value = new Set([...ticked.value, ...modalRows.value.map(row => row.key)]);
+  const nextTicked = new Set(ticked.value);
+  for (const row of modalRows.value) {
+    // Confirming with nothing chosen leaves the competency unfilled.
+    if (chosen.length) { next[row.key] = chosen; nextTicked.add(row.key); } else { delete next[row.key]; nextTicked.delete(row.key); }
+  }
+  ticked.value = nextTicked;
   const maxMethods = new Set(Object.values(next).flat()).size + legacyActivities.value.length;
   if (maxMethods > 100) { error.value = 'เลือกวิธีพัฒนาได้ไม่เกิน 100 วิธีต่อแผน'; return; }
   selections.value = next;
@@ -244,10 +257,15 @@ const blockReason = computed(() => {
   if (readiness.value && !readiness.value.ready) return readiness.value.message;
   if (!steps.value.length) return 'ยังไม่ได้กำหนดผู้อนุมัติ IDP กรุณาติดต่อผู้ดูแลระบบ';
   if (!editableRows.value.length) return 'แผนอยู่ระหว่างอนุมัติหรืออนุมัติแล้ว';
-  if (tickedWithoutMethod.value.length) return `ทักษะที่ติ๊กไว้ยังไม่ได้กำหนดวิธีพัฒนา ${tickedWithoutMethod.value.length} ทักษะ (กด › เพื่อกำหนด)`;
-  if (!selectedRows.value.some(row => !locked(row.gapId))) return 'เลือกทักษะและวิธีพัฒนาอย่างน้อย 1 ทักษะ';
+  if (!selectedRows.value.some(row => !locked(row.gapId))) return 'กรอกวิธีพัฒนาอย่างน้อย 1 สมรรถนะ';
   return '';
 });
+const clearRow = (row: Behavior) => {
+  if (!canEditRow(row) || !window.confirm(`ล้างวิธีพัฒนาของ “${row.description}”?`)) return;
+  const next = { ...selections.value }; delete next[row.key]; selections.value = next;
+  const nextTicked = new Set(ticked.value); nextTicked.delete(row.key); ticked.value = nextTicked;
+  changed();
+};
 const submit = async () => {
   if (blockReason.value || saving.value || submitting.value) return;
   submitting.value = true; clearTimeout(timer);
@@ -263,32 +281,43 @@ onBeforeUnmount(() => { clearTimeout(timer); if (modalRows.value.length) documen
 
 <template>
   <section class="behavior-planner">
-    <div v-if="error || (readiness && !readiness.ready) || !steps.length" class="planner-alert" role="alert">{{ error || readiness?.message || 'ยังไม่ได้กำหนดผู้อนุมัติ IDP กรุณาติดต่อผู้ดูแลระบบ' }}</div>
-    <header class="planner-person">
-      <div class="planner-person-copy"><h1>แผนพัฒนา IDP</h1><div class="planner-person-meta"><strong>{{ props.user?.t }}{{ props.user?.n || '-' }}</strong><span aria-hidden="true">·</span><span>{{ props.user?.p || '-' }}</span><span aria-hidden="true">·</span><span>รหัส {{ props.user?.sso || '-' }}</span><template v-if="props.idp?.year"><span aria-hidden="true">·</span><span>ปีแผน {{ props.idp.year }}</span></template></div></div>
-
-    </header>
-    <div class="planner-list-head"><div><h2>เลือกทักษะที่ต้องการพัฒนาและกำหนดวิธีพัฒนา</h2></div><button type="button" class="btn btn-s" :disabled="!editableRows.some(row => !isTicked(row)) || submitting || !steps.length" @click="tickAll">เลือกทั้งหมด</button></div>
-    <details v-if="legacyActivities.length" class="legacy-activities"><summary>กิจกรรมเดิมที่ยังเก็บไว้ {{ legacyActivities.length }} รายการ</summary><ul><li v-for="(activity, index) in legacyActivities" :key="index">{{ activity.activityName }}</li></ul></details>
-    <p v-if="!gaps.length" class="planner-empty">ยังไม่มีสมรรถนะที่ต้องจัดทำ IDP</p>
-    <section v-for="(group, groupIndex) in groups" :key="group.gap.id" class="behavior-group">
-      <div class="skill-body">
-      <p v-if="planFor(group.gap.id)?.rejectComment" class="planner-alert">ส่งกลับแก้ไข: {{ planFor(group.gap.id)?.rejectComment }}</p>
-      <div v-for="row in group.rows" :key="row.key" class="beh-row" :class="{ 'is-checked': isTicked(row), 'is-locked': locked(row.gapId) }" @click="toggleBehavior(row)">
-        <div class="behavior-select">
-          <span class="chk"><input type="checkbox" :checked="isTicked(row)" :disabled="locked(row.gapId) || submitting || !steps.length" :aria-label="`ติ๊กเลือกทักษะ: ${row.description}`" @click.stop @change="onTickChange(row, $event)" /><span class="box" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="m4 10 4 4 8-8" /></svg></span></span>
-          <span class="behavior-copy">
-            <span class="behavior-copy-top"><span class="skill-num">{{ groupIndex + 1 }}</span><span class="beh-text">{{ row.description }}</span></span>
-            <span v-if="group.gap.actual != null && group.gap.expected != null" class="behavior-meta">ผลประเมินระดับ {{ group.gap.actual }} / คาดหวังระดับ {{ group.gap.expected }}</span>
-          </span>
-        </div>
-        <button v-if="!locked(row.gapId)" class="beh-arrow" type="button" :disabled="submitting || !steps.length" :aria-label="`${selections[row.key]?.length ? 'แก้ไข' : 'กำหนด'}วิธีพัฒนา: ${row.description}`" :title="selections[row.key]?.length ? 'แก้ไขวิธีพัฒนา' : 'กำหนดวิธีพัฒนา'" @click.stop="openRow(row)">›</button>
+    <div v-if="error || alertMessage || !steps.length" class="planner-alert" role="alert">{{ error || alertMessage || 'ยังไม่ได้กำหนดผู้อนุมัติ IDP กรุณาติดต่อผู้ดูแลระบบ' }}</div>
+        <section v-if="awaitingAssessment" class="planner-waiting" data-testid="idp-awaiting-assessment">
+      <div class="waiting-head">
+        <h1>ยังเริ่มแผน IDP ไม่ได้</h1>
+        <p>แผนพัฒนาจะเปิดให้จัดทำเมื่อผลการประเมินทุกสมรรถนะได้รับการอนุมัติครบแล้ว</p>
       </div>
-      <IdpMissingIndicators :groups="group.gap.missingIndicators || []" />
-      <p v-if="!group.rows.length" class="planner-empty">ไม่มีทักษะที่ต้องพัฒนาในผลประเมินนี้</p>
+      <div v-if="assessmentProgress.total" class="waiting-progress">
+        <div class="selection-progress" role="progressbar" aria-label="ความคืบหน้าการประเมิน" :aria-valuenow="assessmentProgress.approved" aria-valuemin="0" :aria-valuemax="assessmentProgress.total"><span :style="{ width: `${assessmentPercent}%` }"></span></div>
+        <span>อนุมัติแล้ว <strong>{{ assessmentProgress.approved }}/{{ assessmentProgress.total }}</strong> สมรรถนะ</span>
       </div>
+      <ul v-if="assessmentProgress.topics.length" class="waiting-topics">
+        <li v-for="topic in assessmentProgress.topics" :key="topic.id"><span>{{ topic.name }}</span><small class="topic-status" :class="topic.status">{{ topicStatusLabel(topic.status) }}</small></li>
+      </ul>
     </section>
-    <footer class="planner-sticky"><div class="sticky-summary"><div class="selection-progress" role="progressbar" aria-label="ทักษะที่กำหนดวิธีพัฒนาแล้ว" :aria-valuenow="selectedRows.length" :aria-valuemin="0" :aria-valuemax="behaviors.length || 1"><span :style="{ width: `${behaviors.length ? selectedRows.length / behaviors.length * 100 : 0}%` }"></span></div><span>เลือก <strong>{{ tickedRows.length }}/{{ behaviors.length }}</strong> ทักษะ · กำหนดวิธีแล้ว {{ selectedRows.length }} ทักษะ</span><small v-if="saving">กำลังบันทึก</small><small v-else-if="saved">บันทึกร่างแล้ว</small></div><div class="sticky-submit"><small v-if="blockReason && steps.length && (!readiness || readiness.ready)">{{ blockReason }}</small><button type="button" class="btn btn-p" :disabled="Boolean(blockReason) || saving || submitting" @click="submit">{{ submitting ? 'กำลังส่ง…' : 'ส่งแผนให้ผู้อนุมัติ' }}</button></div></footer>
+    <template v-else>
+      <div class="planner-list-head"><div><h1>กำหนดวิธีพัฒนาของแต่ละสมรรถนะ</h1><p class="planner-hint">กดที่แต่ละรายการเพื่อเลือกวิธีพัฒนา แล้วจึงส่งแผนให้ผู้อนุมัติ</p></div></div>
+      <details v-if="legacyActivities.length" class="legacy-activities"><summary>กิจกรรมเดิมที่ยังเก็บไว้ {{ legacyActivities.length }} รายการ</summary><ul><li v-for="(activity, index) in legacyActivities" :key="index">{{ activity.activityName }}</li></ul></details>
+      <p v-if="!gaps.length" class="planner-empty">ยังไม่มีสมรรถนะที่ต้องจัดทำ IDP</p>
+      <section v-for="(group, groupIndex) in groups" :key="group.gap.id" class="behavior-group">
+        <div class="skill-body">
+        <p v-if="planFor(group.gap.id)?.rejectComment" class="planner-alert">ส่งกลับแก้ไข: {{ planFor(group.gap.id)?.rejectComment }}</p>
+        <div v-for="row in group.rows" :key="row.key" class="beh-row" :role="locked(row.gapId) ? undefined : 'button'" :tabindex="locked(row.gapId) ? undefined : 0" :aria-label="`เลือกวิธีพัฒนา: ${row.description}`" @keydown.enter.self.prevent="openRow(row)" :class="{ 'is-checked': Boolean(selections[row.key]?.length), 'is-locked': locked(row.gapId) }" @click="openRow(row)">
+          <div class="behavior-select">
+            <span class="fill-dot" :class="{ done: selections[row.key]?.length }" aria-hidden="true">{{ selections[row.key]?.length ? '✓' : '' }}</span>
+            <span class="behavior-copy">
+              <span class="behavior-copy-top"><span class="skill-num">{{ groupIndex + 1 }}</span><span class="beh-text">{{ row.description }}</span></span>
+              <span v-if="group.gap.actual != null && group.gap.expected != null" class="behavior-meta">ผลประเมินระดับ {{ group.gap.actual }} / คาดหวังระดับ {{ group.gap.expected }}</span>
+            </span>
+          </div>
+          <span v-if="!locked(row.gapId)" class="beh-chevron" aria-hidden="true">›</span>
+        </div>
+        <IdpMissingIndicators :groups="group.gap.missingIndicators || []" />
+        <p v-if="!group.rows.length" class="planner-empty">ไม่มีทักษะที่ต้องพัฒนาในผลประเมินนี้</p>
+        </div>
+      </section>
+      <footer class="planner-sticky"><div class="sticky-summary"><div class="selection-progress" role="progressbar" aria-label="ทักษะที่กำหนดวิธีพัฒนาแล้ว" :aria-valuenow="selectedRows.length" :aria-valuemin="0" :aria-valuemax="behaviors.length || 1"><span :style="{ width: `${behaviors.length ? selectedRows.length / behaviors.length * 100 : 0}%` }"></span></div><span>กรอกแล้ว <strong>{{ selectedRows.length }}/{{ behaviors.length }}</strong> สมรรถนะ</span><small v-if="saving">กำลังบันทึก</small><small v-else-if="saved">บันทึกร่างแล้ว</small></div><div class="sticky-submit"><small v-if="blockReason && steps.length && (!readiness || readiness.ready)">{{ blockReason }}</small><button type="button" class="btn btn-p" :disabled="Boolean(blockReason) || saving || submitting" @click="submit">{{ submitting ? 'กำลังส่ง…' : 'ส่งแผนให้ผู้อนุมัติ' }}</button></div></footer>
+    </template>
     <Teleport to="body">
       <div v-if="modalRows.length" class="behavior-modal-backdrop" @click.self="closeModal" @keydown="modalKeydown">
         <section ref="modal" class="behavior-modal" role="dialog" aria-modal="true" aria-labelledby="behavior-method-title">
@@ -319,7 +348,7 @@ onBeforeUnmount(() => { clearTimeout(timer); if (modalRows.value.length) documen
               <input v-if="otherEnabled" ref="otherInput" v-model="otherText" class="method-other-input" maxlength="255" placeholder="พิมพ์วิธีพัฒนาที่ต้องการ" aria-label="ระบุวิธีพัฒนาอื่นๆ" @keydown.enter.prevent="confirmMethods" />
             </div>
           </div>
-          <footer><button type="button" class="btn btn-s" @click="closeModal">ยกเลิก</button><button type="button" class="btn btn-p" :disabled="!canConfirmMethods" @click="confirmMethods">ยืนยัน (เลือก {{ modalSelectionCount }})</button></footer>
+          <footer><button type="button" class="btn btn-s" @click="closeModal">ยกเลิก</button><button type="button" class="btn btn-p" :disabled="!canConfirmMethods" @click="confirmMethods">{{ modalSelectionCount ? `ยืนยัน (เลือก ${modalSelectionCount})` : 'ยืนยัน' }}</button></footer>
         </section>
       </div>
     </Teleport>
@@ -327,10 +356,17 @@ onBeforeUnmount(() => { clearTimeout(timer); if (modalRows.value.length) documen
 </template>
 
 <style scoped>
-.behavior-planner { --planner-line: var(--color-border, #dde2e6); width: 100%; max-width: 1200px; box-sizing: border-box; margin-inline: auto; font-size: 16px; color: var(--color-text); display: grid; gap: 20px; min-width: 0; padding-bottom: 24px; }
+.behavior-planner { --planner-line: var(--color-border, #dde2e6); width: 100%; max-width: none; box-sizing: border-box; margin-inline: 0; font-size: 16px; color: var(--color-text); display: grid; gap: 20px; min-width: 0; padding-bottom: 24px; }
 .planner-person { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 20px; border-bottom: 1px solid var(--planner-line); padding: 4px 0 20px; }
 .planner-person-copy { min-width: 0; }.planner-person h1 { margin: 0 0 10px; font-size: 24px; font-weight: 700; line-height: 1.4; }
 .planner-person-meta { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 10px; color: #555d66; font-size: 14px; }.planner-person-meta strong { color: var(--color-text); font-size: 16px; font-weight: 600; }
+.planner-waiting { display: grid; gap: 18px; padding: 24px; border: 1px solid #ece8e3; border-radius: 12px; background: #fff; }
+.waiting-head h2 { margin: 0; font-size: 20px; }.waiting-head p { margin: 6px 0 0; font-size: 14px; color: #625d58; }
+.waiting-progress { display: flex; align-items: center; gap: 14px; font-size: 14px; color: #3f3a36; }.waiting-progress .selection-progress { flex: 0 0 min(260px, 40%); }
+.waiting-topics { display: grid; margin: 0; padding: 0; list-style: none; border-top: 1px solid #ece8e3; }
+.waiting-topics li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid #f1eeea; font-size: 15px; }
+.topic-status { padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; background: #f1f3f5; color: #6e7b86; }
+.topic-status.approved { background: #eaf7f1; color: #207957; }.topic-status.reviewing { background: #eff6ff; color: #1d4ed8; }.topic-status.in_progress { background: #fff6e6; color: #b56a13; }
 .planner-alert { padding: 12px 16px; background: #fff5eb; color: #9a3412; border: 1px solid #fed7aa; border-radius: 10px; font-size: 14px; }
 .planner-list-head, .behavior-group > header { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }.planner-list-head { justify-content: space-between; }.planner-list-head p { margin: 6px 0 0; font-size: 14px; color: #555d66; }
 h2, h3 { margin: 0; font-size: 18px; font-weight: 600; }
@@ -359,7 +395,7 @@ h2, h3 { margin: 0; font-size: 18px; font-weight: 600; }
 .method-search { padding: 0 20px 12px; }.behavior-modal-body { overflow: auto; min-height: 0; padding: 0 20px 8px; }.method-row { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 12px 8px; border-bottom: 1px solid #dde2e6; font-size: 16px; cursor: pointer; }.method-row > span { flex: 1; }.method-row:hover { background: #fafafa; }.behavior-modal > footer { display: flex; justify-content: flex-end; gap: 10px; padding: 14px 20px; border-top: 1px solid #dde2e6; }
 input:focus-visible, button:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 3px; }button:disabled { opacity: .55; cursor: not-allowed; }
 @media (max-width: 768px) { .behavior-planner { padding-bottom: 24px; }.planner-person { align-items: flex-start; }.approve-flow { width: 100%; }.approve-flow ol { min-width: 0; }.approve-flow li { min-width: 0; max-width: 100%; }.behavior-group > header { align-items: flex-start; }.skill-title { flex-basis: 100%; }.beh-row { gap: 10px; padding: 14px 12px; }.behavior-copy-top { flex-direction: column; gap: 10px; }.behavior-copy-top .choose-method { align-self: flex-start; max-width: 100%; white-space: normal; }.behavior-methods { margin-top: 10px; }.behavior-modal-backdrop { padding: 0; align-items: end; }.behavior-modal { width: 100%; max-width: 100vw; max-height: 90vh; border-radius: 14px 14px 0 0; }.planner-sticky { position: static; align-items: stretch; padding: 12px 16px; }.planner-sticky > div { width: 100%; }.sticky-submit { flex-wrap: wrap; justify-content: flex-start; }.sticky-submit > small { max-width: none; }.planner-sticky .btn { width: 100%; }.selection-progress { width: 100px; } }
-.behavior-planner { --planner-line: #ece8e3; max-width: 1100px; padding: 24px 20px 120px; background: #f6f4f1; border-radius: 16px; }
+.behavior-planner { --planner-line: #ece8e3; max-width: none; padding: 24px 20px 120px; background: #f6f4f1; border-radius: 16px; }
 .planner-person { border-bottom-color: #e5dfd8; }.planner-list-head p { color: #62605d; }.hint-icon { color: var(--color-primary); }
 .approve-flow ol, .approve-flow li { gap: 0; }.approval-connector { display: block; width: 18px; height: 1px; margin-inline: 4px; background: #d8d1c9; }.approver-chip { padding: 0; }.step-dot { background: #fff; border-color: #e5dfd8; color: #625d58; box-shadow: 0 1px 3px rgb(0 0 0 / .04); }
 .behavior-group { border: 1px solid #ece8e3; border-left: 4px solid var(--color-primary); border-radius: 14px; box-shadow: 0 1px 3px rgb(0 0 0 / .05); }
@@ -415,6 +451,47 @@ input:focus-visible, button:focus-visible { outline: 2px solid var(--color-prima
 .method-other-hint { color: #b45309; font-size: 13px; }
 .beh-row, .beh-row .behavior-select { cursor: pointer; }
 .beh-row.is-locked, .beh-row.is-locked .behavior-select { cursor: default; }
+span.beh-chevron { flex:0 0 auto; margin-left:auto; color:#968a7f; font-size:30px; line-height:1; transition:transform .15s ease,color .15s ease; }
+.beh-row:hover span.beh-chevron { color:var(--color-primary); transform:translateX(3px); }
+button.beh-fill { width:auto; min-width:64px; padding:0 14px; font-size:15px; font-weight:800; color:var(--color-primary); }
+button.beh-clear { flex:none; border:0; background:none; padding:6px 8px; color:#8d817a; font:inherit; font-size:14px; cursor:pointer; text-decoration:underline; }
+.fill-dot { display:grid; place-items:center; flex:0 0 24px; width:24px; height:24px; border:2px solid #cfc7bd; border-radius:50%; background:#fff; color:#fff; font-size:13px; font-weight:900; }
+.fill-dot.done { border-color:#2f9e63; background:#2f9e63; }
+.behavior-state { display:block; margin-top:4px; color:#8d817a; font-size:13px; font-weight:700; }
+.behavior-state.done { color:#1f7a4a; }
+.planner-hint { margin:6px 0 0; color:#6b625b; font-size:14px; }
 button.beh-arrow { display: inline-grid; place-items: center; flex: 0 0 40px; width: 40px; height: 40px; margin-left: auto; border: 1px solid #e5dfd8; border-radius: 10px; background: #fff; color: #968a7f; font: inherit; font-size: 26px; line-height: 1; cursor: pointer; }
 button.beh-arrow:hover:not(:disabled) { border-color: var(--color-primary); color: var(--color-primary); background: var(--color-primary-soft); }
+
+/* Compact redesign: smaller type, flat cards, tighter rhythm. */
+.behavior-planner { max-width: none; padding: 4px 0 96px; background: transparent; border-radius: 0; font-size: 16px; gap: 14px; }
+.planner-person { padding: 0 0 12px; gap: 12px; }
+.planner-person h1 { margin: 0 0 4px; font-size: 22px; line-height: 1.35; }
+.planner-person-meta { gap: 4px 8px; font-size: 15px; }.planner-person-meta strong { font-size: 16px; }
+.planner-list-head h1 { margin: 0; font-size: 20px; font-weight: 700; line-height: 1.4; }
+.planner-list-head .btn { min-height: 32px; padding: 4px 12px; font-size: 15px; }
+.planner-alert { padding: 9px 14px; font-size: 15px; border-radius: 8px; }
+.behavior-group { border-left-width: 3px; border-radius: 10px; box-shadow: none; }
+.behavior-group .beh-row { gap: 12px; padding: 12px 16px; border-radius: 0; }
+.behavior-group .beh-row:hover { background: #fffaf8; }
+.chk, .chk .box, .beh-row .chk input, .method-row .chk input { width: 20px; height: 20px; flex-basis: 20px; }
+.chk .box svg { width: 12px; height: 12px; }
+.behavior-copy-top { gap: 10px; }
+.behavior-copy-top .skill-num { flex: 0 0 22px; width: 22px; height: 22px; font-size: 14px; }
+.behavior-copy .beh-text { font-size: 16px; line-height: 1.5; }
+.behavior-meta { margin-top: 2px; padding-left: 32px; font-size: 14px; }
+.beh-arrow { font-size: 24px; }
+.behavior-planner .btn { min-height: 34px; font-size: 15px; }
+.planner-sticky { bottom: 12px; margin: 0; padding: 10px 16px; border-radius: 10px; font-size: 15px; box-shadow: 0 4px 16px rgb(0 0 0 / .1); }
+.planner-sticky .btn { min-height: 34px; padding: 4px 14px; }.sticky-submit > small { max-width: 240px; font-size: 14px; }
+.selection-progress { width: 80px; height: 5px; }
+.planner-waiting { padding: 18px 20px; gap: 14px; border-radius: 10px; }
+.waiting-head h1 { margin: 0; font-size: 18px; }.waiting-head p { font-size: 15px; }
+.waiting-progress { font-size: 15px; }.waiting-topics li { padding: 9px 0; font-size: 16px; }
+.topic-status { padding: 2px 9px; font-size: 13px; }
+.planner-empty { padding: 14px 16px; font-size: 15px; }
+@media (max-width: 768px) { .behavior-planner { padding-bottom: 96px; }.behavior-group .beh-row { padding: 10px 12px; }.behavior-meta { padding-left: 0; }.planner-sticky { margin: 0; } }
+.behavior-planner :deep(h4) { font-size: 14px; }
+.behavior-planner :deep(.indicator-ref) { font-size: 13px; }
+.behavior-planner :deep(.indicator-description) { font-size: 15px; }
 </style>

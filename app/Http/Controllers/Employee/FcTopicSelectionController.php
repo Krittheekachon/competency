@@ -31,6 +31,12 @@ class FcTopicSelectionController extends Controller
     {
         $user = $request->user();
         $roundId = $this->activeRoundId();
+        if (! $this->fcSelectionRules->selectionApplies($roundId)) {
+            throw ValidationException::withMessages([
+                'competency_ids' => 'รอบรูปแบบคณะไม่ต้องเลือกหัวข้อ FC',
+            ]);
+        }
+
         $user = $this->roundSnapshot->userForRound($user, $roundId);
         $positionId = (int) ($user->position_id ?? 0);
         $positionTitleId = $this->positionTitles->forUser($user);

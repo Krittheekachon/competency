@@ -20,13 +20,13 @@ withDefaults(defineProps<{
 </template>
 
 <style scoped>
-.missing-indicator-details { padding: 14px 20px 18px; border-top: 1px solid #ece8e3; background: #fcfaf8; }
-h4 { margin: 0 0 12px; color: #625d58; font-size: 14px; font-weight: 600; }
-ul { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.missing-indicator-details { padding: 8px 16px 12px 48px; border-top: 1px solid #ece8e3; background: #fcfaf8; }
+h4 { margin: 0 0 6px; color: #7a746e; font-size: 12px; font-weight: 600; }
+ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 ul + ul { margin-top: 10px; }
-li { display: flex; align-items: baseline; gap: 12px; line-height: 1.6; }
-.indicator-ref { flex: 0 0 auto; padding: 2px 8px; border: 1px solid #e8e1d9; border-radius: 6px; background: #fff; color: #625d58; font-size: 14px; }
-.indicator-description { min-width: 0; color: #45413d; font-size: 14px; overflow-wrap: anywhere; }
-p { margin: 0; color: #625d58; font-size: 14px; }
-@media (max-width: 768px) { .missing-indicator-details { padding: 12px 14px 16px; } li { flex-direction: column; align-items: flex-start; gap: 4px; } }
+li { display: flex; align-items: baseline; gap: 8px; line-height: 1.5; }
+.indicator-ref { flex: 0 0 auto; padding: 1px 7px; border: 1px solid #e8e1d9; border-radius: 6px; background: #fff; color: #625d58; font-size: 11px; }
+.indicator-description { min-width: 0; color: #45413d; font-size: 12px; overflow-wrap: anywhere; }
+p { margin: 0; color: #625d58; font-size: 12px; }
+@media (max-width: 768px) { .missing-indicator-details { padding: 8px 12px 12px; } li { flex-direction: column; align-items: flex-start; gap: 4px; } }
 </style>

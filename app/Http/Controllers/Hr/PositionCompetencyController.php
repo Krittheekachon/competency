@@ -14,6 +14,8 @@ use Illuminate\Validation\ValidationException;
 
 class PositionCompetencyController extends Controller
 {
+    private const FACULTY_NO_FC_SELECTION = 'รอบรูปแบบคณะไม่ต้องเลือกหัวข้อ FC บุคลากรจะประเมิน FC ทุกข้อที่ผูกกับตำแหน่ง';
+
     public function __construct(
         private CompetencyAssessmentSyncService $competencyAssessmentSync,
         private PositionTitleResolver $positionTitles,
@@ -100,6 +102,11 @@ class PositionCompetencyController extends Controller
         return back()->with('success', 'ลบสมรรถนะออกจากตำแหน่งเรียบร้อยแล้ว');
     }
 
+    private function isFacultyRound(int $roundId): bool
+    {
+        return $this->assessmentMethods->isFaculty($roundId);
+    }
+
     public function updateFcSelectionRule(Request $request): RedirectResponse
     {
         $data = $request->validate([
@@ -107,6 +114,10 @@ class PositionCompetencyController extends Controller
             'assessment_round_id' => ['required', 'integer', 'exists:assessment_rounds,id'],
             'required_fc_count' => ['required', 'integer', 'min:0'],
         ]);
+
+        if ($this->isFacultyRound((int) $data['assessment_round_id'])) {
+            return back()->withErrors(['required_fc_count' => self::FACULTY_NO_FC_SELECTION]);
+        }
 
         $positionTitleId = $this->positionTitleId((int) $data['position_id']);
         $availableFcCount = $this->availableFcCount($positionTitleId, (int) $data['assessment_round_id']);
@@ -136,6 +147,9 @@ class PositionCompetencyController extends Controller
     public function updateFcUnitRule(Request $request): RedirectResponse
     {
         $data = $this->validatedFcUnitRule($request, true);
+        if ($this->isFacultyRound((int) $data['assessment_round_id'])) {
+            return back()->withErrors(['unit_required_fc_count' => self::FACULTY_NO_FC_SELECTION]);
+        }
         $positionTitleId = $this->positionTitleId((int) $data['position_id']);
 
         if ((int) $data['required_fc_count'] > $this->availableFcCount($positionTitleId, (int) $data['assessment_round_id'])) {

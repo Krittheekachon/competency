@@ -828,6 +828,19 @@ class AssessmentController extends Controller
                 $values
             );
 
+            DB::table('assessment_review_events')->insert([
+                'assessment_id' => $assessmentId,
+                'competency_id' => $competencyId,
+                'reviewer_id' => $reviewerId,
+                'review_step' => $reviewStep,
+                'decision' => $status,
+                'comment' => $comment === '' ? null : $comment,
+                'score' => $score,
+                'decided_at' => $now,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+
             $scoreId ??= (int) DB::table('scores')
                 ->where('assessment_id', $assessmentId)
                 ->where('competency_id', $competencyId)
