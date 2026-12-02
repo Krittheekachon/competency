@@ -43,6 +43,7 @@ class PositionCompetencyController extends Controller
         }
 
         $roundId = (int) $data['assessment_round_id'];
+        app(\App\Services\CompetencyLifecycleService::class)->assertAssignable($competencyIds->all(), $roundId);
         $mismatched = $this->assessmentMethods->mismatchedCompetencyCodes($roundId, $competencyIds);
         if ($mismatched !== []) {
             $format = AssessmentMethodResolver::formatLabel($this->assessmentMethods->forRoundId($roundId)['method']);
@@ -67,7 +68,16 @@ class PositionCompetencyController extends Controller
             'updated_at' => $now,
         ])->all();
 
-        DB::table('position_competencies')->insertOrIgnore($rows);
+        $lifecycle = app(\App\Services\CompetencyLifecycleService::class);
+        if ($lifecycle->enabled()) {
+            DB::transaction(function () use ($lifecycle, $competencyIds, $roundId, $rows): void {
+                $lifecycle->lockCompetencies($competencyIds->all());
+                $lifecycle->assertAssignable($competencyIds->all(), $roundId);
+                DB::table('position_competencies')->insertOrIgnore($rows);
+            });
+        } else {
+            DB::table('position_competencies')->insertOrIgnore($rows);
+        }
         $byTitle
             ? $this->syncUsersForTitleIfActive($positionTitleId, (int) $data['assessment_round_id'])
             : $this->syncUsersForPositionIfActive((int) $data['position_id'], (int) $data['assessment_round_id']);
@@ -103,12 +113,15 @@ class PositionCompetencyController extends Controller
     public function updateFcSelectionRule(Request $request): RedirectResponse
     {
         $data = $request->validate([
-            'position_id' => ['required', 'integer', 'exists:positions,id'],
+            'position_id' => ['nullable', 'integer', 'exists:positions,id', 'required_without:position_title_id'],
+            'position_title_id' => ['nullable', 'integer', 'exists:position_titles,id', 'required_without:position_id'],
             'assessment_round_id' => ['required', 'integer', 'exists:assessment_rounds,id'],
             'required_fc_count' => ['required', 'integer', 'min:0'],
         ]);
 
-        $positionTitleId = $this->positionTitleId((int) $data['position_id']);
+        $positionTitleId = empty($data['position_id'])
+            ? $this->worklinePositionTitleId((int) $data['position_title_id'])
+            : $this->positionTitleId((int) $data['position_id']);
         $availableFcCount = $this->availableFcCount($positionTitleId, (int) $data['assessment_round_id']);
 
         if ((int) $data['required_fc_count'] > $availableFcCount) {
@@ -123,7 +136,7 @@ class PositionCompetencyController extends Controller
                 'position_title_id' => $positionTitleId,
             ],
             [
-                'position_id' => $data['position_id'],
+                'position_id' => $data['position_id'] ?? null,
                 'required_fc_count' => (int) $data['required_fc_count'],
                 'updated_at' => now(),
                 'created_at' => now(),
@@ -186,6 +199,11 @@ class PositionCompetencyController extends Controller
         $sourceQuery = DB::table('position_competencies')
             ->join('competencies', 'competencies.id', '=', 'position_competencies.competency_id')
             ->where('position_competencies.assessment_round_id', $data['source_round_id']);
+        $lifecycle = app(\App\Services\CompetencyLifecycleService::class);
+        if ($lifecycle->enabled()) {
+            $lifecycle->assertCopyRoundDated((int) $data['target_round_id'], (clone $sourceQuery)->pluck('competencies.id')->all(), 'target_round_id');
+        }
+        $sourceQuery->whereNotIn('competencies.id', app(\App\Services\CompetencyLifecycleService::class)->retiredIds((int) $data['target_round_id']));
         $sourceRows = $this->assessmentMethods->whereCompatibleWithMethod($sourceQuery, $targetMethod)
             ->get(['position_competencies.position_id', 'position_competencies.position_title_id', 'position_competencies.competency_id']);
         $sourceRules = DB::table('position_fc_selection_rules')
@@ -195,6 +213,14 @@ class PositionCompetencyController extends Controller
             ->where('assessment_round_id', $data['source_round_id'])
             ->get(['position_title_id', 'support_unit_id', 'required_fc_count']);
         DB::transaction(function () use ($data, $sourceRows, $sourceRules, $sourceUnitRules, $now): void {
+            $lifecycle = app(\App\Services\CompetencyLifecycleService::class);
+            if ($lifecycle->enabled()) {
+                $lifecycle->lockCompetencies($sourceRows->pluck('competency_id')->unique()->all());
+                DB::table('assessment_rounds')->where('id', $data['target_round_id'])->lockForUpdate()->first();
+                $lifecycle->assertCopyRoundDated((int) $data['target_round_id'], $sourceRows->pluck('competency_id')->unique()->all(), 'target_round_id');
+                $retired = $lifecycle->retiredIds((int) $data['target_round_id']);
+                $sourceRows = $sourceRows->reject(fn ($row) => in_array((int) $row->competency_id, $retired, true));
+            }
             DB::table('position_competencies')
                 ->where('assessment_round_id', $data['target_round_id'])
                 ->delete();
@@ -272,7 +298,10 @@ class PositionCompetencyController extends Controller
     /** Only workline-level positions (no position rows) may be bound by title alone. */
     private function worklinePositionTitleId(int $titleId): int
     {
-        $isWorklinePosition = DB::table('position_titles')->where('id', $titleId)->value('is_workline_position');
+        $isWorklinePosition = DB::table('position_titles')->where('id', $titleId)
+            ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('positions')
+                ->whereColumn('positions.position_title_id', 'position_titles.id'))
+            ->value('is_workline_position');
         if (! $isWorklinePosition) {
             throw ValidationException::withMessages([
                 'position_title_id' => 'กำหนดสมรรถนะตามชื่อตำแหน่งได้เฉพาะตำแหน่งระดับสายงาน (สายบริหาร) ตำแหน่งอื่นให้เลือกจากภาควิชา/หน่วยงาน',

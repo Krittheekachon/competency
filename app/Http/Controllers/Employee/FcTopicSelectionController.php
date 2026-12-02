@@ -81,7 +81,8 @@ class FcTopicSelectionController extends Controller
             ]);
         }
 
-        $availableIds = $this->availableFcCompetencyIds($positionTitleId, $roundId);
+        $availableIds = $this->availableFcCompetencyIds($positionTitleId, $roundId)
+            ->diff(app(\App\Services\CompetencyLifecycleService::class)->retiredIds($roundId));
         $invalidIds = $selectedIds->diff($availableIds);
 
         if ($invalidIds->isNotEmpty()) {
@@ -101,6 +102,9 @@ class FcTopicSelectionController extends Controller
         }
 
         $selectionId = DB::transaction(function () use ($user, $positionId, $positionTitleId, $roundId, $selectedIds, $firstReviewerId): int {
+            $lifecycle = app(\App\Services\CompetencyLifecycleService::class);
+            $lifecycle->lockCompetencies($selectedIds->all());
+            $lifecycle->assertAssignable($selectedIds->all(), $roundId);
             $now = now();
             DB::table('fc_topic_selections')->updateOrInsert(
                 [

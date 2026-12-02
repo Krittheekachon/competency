@@ -80,6 +80,8 @@ class IdpActivityUpdateController extends Controller
 
                 $now = now();
                 $values = [
+                    'submission_version' => app(\App\Services\DirectorParallelIdpService::class)->configured($activity)
+                        ? (int) ($update->submission_version ?? 0) + 1 : (int) ($update->submission_version ?? 1),
                     'form_code' => $activity->form_code,
                     'topic_index' => (int) $data['topicIndex'],
                     'period_start' => $data['periodStart'] ?? null,
@@ -149,6 +151,9 @@ class IdpActivityUpdateController extends Controller
                     'status' => 'in_progress',
                     'updated_at' => $now,
                 ]);
+                if ($isSubmit) {
+                    app(\App\Services\DirectorParallelIdpService::class)->capture('progress', $updateId, (int) $activity->idp_item_id, (int) $values['submission_version']);
+                }
             });
         } catch (\Throwable $exception) {
             foreach ($storedPaths as $path) {
@@ -206,6 +211,7 @@ class IdpActivityUpdateController extends Controller
             }
 
             $firstStep = $this->reviewWorkflow->firstStep($item);
+            app(\App\Services\DirectorParallelIdpService::class)->assertProgressApproved((int) $item->id);
             $now = now();
             $values = [
                 'submission_version' => (int) ($completion->submission_version ?? 0) + 1,
@@ -227,6 +233,8 @@ class IdpActivityUpdateController extends Controller
             }
 
             $submittedItemId = (int) $item->id;
+            $completionId = (int) DB::table('idp_item_completion_submissions')->where('idp_item_id', $item->id)->value('id');
+            app(\App\Services\DirectorParallelIdpService::class)->capture('completion', $completionId, (int) $item->id, (int) $values['submission_version']);
         });
 
         if ($submittedItemId) {

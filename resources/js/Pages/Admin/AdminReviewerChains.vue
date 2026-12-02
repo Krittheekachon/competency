@@ -2,6 +2,8 @@
 import { computed, nextTick, ref } from 'vue';
 import { router } from '@inertiajs/vue3';
 import UserMultiPicker from '../../Components/UserMultiPicker.vue';
+import DirectorParallelSettings from '../../Components/DirectorParallelSettings.vue';
+import DirectorParallelIdpSettings from '../../Components/DirectorParallelIdpSettings.vue';
 
 const props = defineProps({
     users: { type: Array, default: () => [] },
@@ -13,10 +15,13 @@ const scoringTypes = ['CC', 'FC', 'MC'];
 const typeTabs = [
     { key: 'assessment', label: 'ลำดับการประเมิน' },
     { key: 'idp', label: 'ลำดับ IDP' },
+    { key: 'director', label: 'ผอ.' },
 ];
 const reloadOnly = ['users', 'reviewerChainTemplates'];
 
 const chainType = ref('assessment');
+const directorMode = ref('assessment');
+const activeTab = ref(typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('tab') === 'director' ? 'director' : 'assessment');
 const search = ref('');
 const selectedId = ref(null);
 const draft = ref(null);
@@ -108,6 +113,15 @@ const switchType = (type) => {
     chainType.value = type;
     selectedId.value = null;
     draft.value = null;
+};
+const switchSettingsTab = (type) => {
+    if (type === 'director') {
+        if (activeTab.value !== type && !confirmLeave()) return;
+        activeTab.value = type;
+        return;
+    }
+    switchType(type);
+    if (chainType.value === type) activeTab.value = type;
 };
 const discard = () => {
     if (!dirty.value) return;
@@ -295,13 +309,22 @@ const lostStep = (step) => step.resolverType === 'fixed_user' && !step.reviewerI
             <div class="sec-s">สร้างและจัดการสายผู้ประเมิน กำหนดผู้ประเมินตามลำดับ และผู้ประเมินแต่ละคนให้คะแนนแทนพนักงานได้ในหัวข้อไหน (CC / FC / MC)</div>
         </header>
 
-        <div class="rc-layout">
+        <div class="rc-seg" role="tablist" aria-label="ประเภทการตั้งค่าลำดับการประเมิน">
+            <button v-for="tab in typeTabs" :id="`settings-tab-${tab.key}`" :key="tab.key" type="button" role="tab" :aria-selected="activeTab === tab.key" :aria-controls="tab.key === 'director' ? 'director-settings-panel' : 'chain-settings-panel'" :class="{ on: activeTab === tab.key }" @click="switchSettingsTab(tab.key)">
+                {{ tab.label }} <span v-if="tab.key !== 'director'" class="rc-count">{{ countByType(tab.key) }}</span>
+            </button>
+        </div>
+
+        <div v-if="activeTab === 'director'" id="director-settings-panel" class="rc-director-panel" role="tabpanel" aria-labelledby="settings-tab-director">
+            <div class="rc-seg rc-director-modes" role="tablist" aria-label="ประเภทการตั้งค่า ผอ.">
+                <button type="button" role="tab" :aria-selected="directorMode === 'assessment'" :class="{ on: directorMode === 'assessment' }" @click="directorMode = 'assessment'">การประเมิน</button>
+                <button type="button" role="tab" :aria-selected="directorMode === 'idp'" :class="{ on: directorMode === 'idp' }" @click="directorMode = 'idp'">IDP</button>
+            </div>
+            <DirectorParallelSettings v-if="directorMode === 'assessment'" />
+            <DirectorParallelIdpSettings v-else />
+        </div>
+        <div v-else id="chain-settings-panel" class="rc-layout" role="tabpanel" :aria-labelledby="`settings-tab-${activeTab}`">
             <aside class="card rc-list">
-                <div class="rc-seg" role="tablist">
-                    <button v-for="tab in typeTabs" :key="tab.key" type="button" role="tab" :aria-selected="chainType === tab.key" :class="{ on: chainType === tab.key }" @click="switchType(tab.key)">
-                        {{ tab.label }} <span class="rc-count">{{ countByType(tab.key) }}</span>
-                    </button>
-                </div>
                 <div class="rc-list-tools">
                     <input v-model="search" class="inp" placeholder="ค้นหาสาย" aria-label="ค้นหาสาย" />
                     <button type="button" class="btn btn-p" @click="startCreate">+ สร้างสาย</button>
@@ -481,7 +504,9 @@ const lostStep = (step) => step.resolverType === 'fixed_user' && !step.reviewerI
 .rc-page { display: grid; gap: 14px; }
 .rc-layout { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 14px; align-items: start; }
 .rc-list { display: grid; gap: 12px; padding: 14px; position: sticky; top: 12px; }
-.rc-seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 10px; background: #f1f5f9; }
+.rc-seg { display:flex; flex-wrap:wrap; width:fit-content; max-width:100%; gap:4px; padding:4px; border-radius:10px; background:#f1f5f9; }
+.rc-seg button:focus-visible { outline:3px solid #c93616; outline-offset:2px; }
+.rc-director-panel { min-width:0; display:grid; gap:14px; }.rc-director-panel :deep(.parallel-settings) { margin-top:0; }
 .rc-seg button { padding: 8px 6px; border: 0; border-radius: 8px; background: none; font: inherit; font-weight: 800; font-size: 13px; color: #64748b; cursor: pointer; }
 .rc-seg button.on { background: #fff; color: #c93616; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12); }
 .rc-count { display: inline-block; min-width: 20px; padding: 0 6px; border-radius: 999px; background: #e2e8f0; color: #475569; font-size: 12px; text-align: center; }

@@ -1,14 +1,41 @@
 <script setup>
-import { router, useForm } from '@inertiajs/vue3';
+import { router, useForm, usePoll } from '@inertiajs/vue3';
 import { computed, nextTick, ref } from 'vue';
 
 const props = defineProps({
     rounds: { type: Array, default: () => [] },
 });
 
+// Refresh server-owned status while this page is open, preserving the editor draft.
+usePoll(60_000, { only: ['assessmentRounds'] });
+
 const nameInput = ref(null);
 const editorElement = ref(null);
 const editingId = ref(null);
+const warningRound = ref(null);
+const warningDialog = ref(null);
+const warningTrigger = ref(null);
+const openLevelWarning = async (round, event) => {
+    warningTrigger.value = event.currentTarget;
+    warningRound.value = round;
+    await nextTick();
+    warningDialog.value?.querySelector('button')?.focus();
+};
+const closeLevelWarning = async () => {
+    warningRound.value = null;
+    await nextTick();
+    warningTrigger.value?.focus();
+};
+const trapWarningFocus = (event) => {
+    if (event.key !== 'Tab') return;
+    const buttons = warningDialog.value?.querySelectorAll('button');
+    if (!buttons?.length) return;
+    const first = buttons[0];
+    const last = buttons[buttons.length - 1];
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+};
+const expectationRuleChosen = ref(false);
 const isEditorOpen = ref(props.rounds.length === 0);
 const form = useForm({
     name: '',
@@ -18,6 +45,7 @@ const form = useForm({
     is_active: true,
     copy_from_round_id: props.rounds[0]?.id || '',
     assessment_method: 'standard',
+    topic_assignment_mode: 'hr_assigned',
     expected_level_mode: 'by_level',
     expected_level_fixed: 4,
 });
@@ -25,6 +53,11 @@ const form = useForm({
 const activeRound = computed(() => props.rounds.find((round) => round.isActive) || null);
 const isEditing = computed(() => editingId.value !== null);
 const editingRound = computed(() => props.rounds.find((round) => round.id === editingId.value) || null);
+const suggestExpectationForMethod = () => {
+    if (!isEditing.value && !expectationRuleChosen.value) {
+        form.expected_level_mode = form.assessment_method === 'faculty' ? 'fixed' : 'by_level';
+    }
+};
 const activeSubmittedCount = computed(() => Number(activeRound.value?.submittedUserCount || 0));
 const activeEligibleCount = computed(() => Number(activeRound.value?.eligibleUserCount || 0));
 const activeRemainingCount = computed(() => Math.max(
@@ -43,6 +76,7 @@ const dateDuration = (start, end) => {
 
 const resetForm = () => {
     editingId.value = null;
+    expectationRuleChosen.value = false;
     form.reset();
     form.is_active = !activeRound.value;
     form.copy_from_round_id = props.rounds[0]?.id || '';
@@ -83,6 +117,7 @@ const trapEditorFocus = (event) => {
 
 const editRound = (round) => {
     editingId.value = round.id;
+    expectationRuleChosen.value = true;
     form.name = round.name;
     form.self_assess_start = round.selfAssessStart || '';
     form.self_assess_end = round.selfAssessEnd || '';
@@ -90,6 +125,7 @@ const editRound = (round) => {
     form.is_active = round.isActive;
     form.copy_from_round_id = '';
     form.assessment_method = round.assessmentMethod || 'standard';
+    form.topic_assignment_mode = round.topicAssignmentMode || 'employee_choice';
     form.expected_level_mode = round.expectedLevelMode || 'by_level';
     form.expected_level_fixed = round.expectedLevelFixed || 4;
     form.clearErrors();
@@ -134,15 +170,15 @@ const submit = () => {
 };
 
 const activate = (round) => {
-    if (round.isActive) return;
+    if (round.isActive || round.isClosed) return;
     if (round.readiness && !round.readiness.ready) return;
-    if (!window.confirm(`เปิดใช้ “${round.name}” เป็นรอบปัจจุบัน? รอบที่เปิดใช้อยู่จะถูกปิดทันที`)) return;
+    if (!window.confirm(`เปิดใช้ “${round.name}” เป็นรอบปัจจุบัน? รอบที่เปิดใช้อยู่จะสิ้นสุดถาวรและเปิดซ้ำไม่ได้`)) return;
     router.patch(route('hr.assessment-rounds.activate', round.id), {}, { preserveScroll: true });
 };
 
 const closeRound = (round) => {
     if (!round.isActive) return;
-    if (!window.confirm(`สิ้นสุด “${round.name}” ตอนนี้? ผู้ใช้จะเริ่ม Assessment ใหม่ไม่ได้ แต่ IDP และงานที่เริ่มไว้จะยังทำต่อได้`)) return;
+    if (!window.confirm(`สิ้นสุด “${round.name}” ตอนนี้? สิ้นสุดแล้วเปิดซ้ำไม่ได้ ผู้ใช้จะเริ่ม Assessment ใหม่ไม่ได้ แต่ IDP และงานที่เริ่มไว้จะยังทำต่อได้`)) return;
     router.patch(route('hr.assessment-rounds.close', round.id), {}, { preserveScroll: true });
 };
 
@@ -239,8 +275,19 @@ const dateLabel = (value) => value
                         </div>
                         <div class="setting-pair">
                         <label class="field copy-field">
+                            <span>วิธีจัดหัวข้อการประเมิน</span>
+                            <select v-model="form.topic_assignment_mode" :disabled="editingRound?.topicAssignmentLocked">
+                                <option value="hr_assigned">ใช้หัวข้อที่ HR กำหนด</option>
+                                <option value="employee_choice">ให้บุคลากรเลือกหัวข้อ FC เอง</option>
+                            </select>
+                            <small v-if="form.topic_assignment_mode === 'hr_assigned'">ประเมินทุกหัวข้อที่ HR กำหนดให้ตามหน่วยงาน/ตำแหน่ง โดยไม่ต้องเลือกหรือส่งอนุมัติหัวข้อ</small>
+                            <small v-else>เลือก FC ให้ครบจำนวนที่ HR กำหนด แล้วส่งหัวหน้าลำดับ 1 อนุมัติก่อนเริ่มประเมิน CC, MC และ FC</small>
+                            <small v-if="editingRound?.topicAssignmentLocked">ล็อกแล้ว เนื่องจากมีบุคลากรเริ่มประเมินหรือส่งหัวข้อ FC ในรอบนี้</small>
+                            <em v-if="form.errors.topic_assignment_mode">{{ form.errors.topic_assignment_mode }}</em>
+                        </label>
+                        <label class="field copy-field">
                             <span>วิธีการประเมิน <span class="info-tip" :title="editingRound?.assessmentMethodLocked ? 'ล็อกแล้ว เนื่องจากมีบุคลากรส่งแบบประเมินในรอบนี้' : 'เปลี่ยนได้จนกว่าจะมีการส่งแบบประเมินครั้งแรก'" tabindex="0" :aria-label="editingRound?.assessmentMethodLocked ? 'ล็อกแล้ว เนื่องจากมีบุคลากรส่งแบบประเมินในรอบนี้' : 'เปลี่ยนได้จนกว่าจะมีการส่งแบบประเมินครั้งแรก'">ⓘ</span></span>
-                            <select v-model="form.assessment_method" :disabled="editingRound?.assessmentMethodLocked">
+                            <select v-model="form.assessment_method" :disabled="editingRound?.assessmentMethodLocked" @change="suggestExpectationForMethod">
                                 <option value="standard">รูปแบบตามกำหนดมหาวิทยาลัย</option>
                                 <option value="faculty">รูปแบบตามกำหนดคณะ</option>
                             </select>
@@ -249,16 +296,17 @@ const dateLabel = (value) => value
                         <label class="field copy-field">
                             <span>ระดับความคาดหวัง <span class="info-tip" tabindex="0" :title="editingRound?.expectedLevelLocked ? 'ล็อกแล้ว เนื่องจากรอบนี้เริ่มประเมินแล้ว' : 'ตามระดับตำแหน่ง: ใช้ค่าที่ตั้งไว้ในหน้าโครงสร้าง / ค่าคงที่: ทุกคนในรอบนี้คาดหวังระดับเดียวกัน เปลี่ยนไม่ได้เมื่อเริ่มประเมินแล้ว'">ⓘ</span></span>
                             <span class="expect-row">
-                                <select v-model="form.expected_level_mode" :disabled="editingRound?.expectedLevelLocked">
+                                <select v-model="form.expected_level_mode" :disabled="editingRound?.expectedLevelLocked" @change="expectationRuleChosen = true">
                                     <option value="by_level">ตามระดับตำแหน่ง</option>
                                     <option value="fixed">ค่าคงที่ทุกคน</option>
                                 </select>
-                                <select v-if="form.expected_level_mode === 'fixed'" v-model.number="form.expected_level_fixed" :disabled="editingRound?.expectedLevelLocked" aria-label="ระดับความคาดหวังคงที่">
+                                <select v-if="form.expected_level_mode === 'fixed'" v-model.number="form.expected_level_fixed" :disabled="editingRound?.expectedLevelLocked" aria-label="ระดับความคาดหวังคงที่" @change="expectationRuleChosen = true">
                                     <option v-for="level in [1, 2, 3, 4, 5]" :key="level" :value="level">ระดับ {{ level }}</option>
                                 </select>
                             </span>
                             <em v-if="form.errors.expected_level_mode">{{ form.errors.expected_level_mode }}</em>
                             <em v-else-if="form.errors.expected_level_fixed">{{ form.errors.expected_level_fixed }}</em>
+                            <small>เลือกเกณฑ์ได้แยกจากรูปแบบประเมิน: สายบริหารเว้นระดับตำแหน่งได้เมื่อใช้ค่าคงที่ แต่ต้องมีระดับเมื่อเลือกตามระดับตำแหน่ง</small>
                         </label>
                         <label v-if="!isEditing && rounds.length" class="field copy-field">
                             <span>คัดลอกชุดสมรรถนะจาก <span class="info-tip" tabindex="0" title="คัดลอกสมรรถนะจากรอบที่เลือก" aria-label="คัดลอกสมรรถนะจากรอบที่เลือก">ⓘ</span></span>
@@ -278,9 +326,9 @@ const dateLabel = (value) => value
 
                     <footer class="editor-footer">
                         <label class="active-toggle">
-                            <input v-model="form.is_active" type="checkbox">
+                            <input v-model="form.is_active" type="checkbox" :disabled="editingRound?.isClosed">
                             <span class="custom-check" aria-hidden="true"></span>
-                            <span class="toggle-copy"><b>เปิดใช้งานรอบนี้ทันที <span class="info-tip" tabindex="0" title="รอบเดิมจะถูกปิดอัตโนมัติ" aria-label="รอบเดิมจะถูกปิดอัตโนมัติ">ⓘ</span></b><small v-if="form.is_active" class="active-warning">เมื่อเปิดรอบนี้ รอบเดิมจะถูกปิดทันที</small></span>
+                            <span class="toggle-copy"><b>{{ editingRound?.isClosed ? 'สิ้นสุดแล้ว เปิดใช้งานซ้ำไม่ได้' : 'เปิดใช้งานรอบนี้ทันที' }}</b><small v-if="form.is_active && activeRound?.id !== editingId" class="active-warning">เมื่อเปิดรอบนี้ รอบเดิมจะสิ้นสุดถาวรและเปิดซ้ำไม่ได้</small></span>
                         </label>
                         <div>
                             <button type="button" class="secondary-button" @click="closeEditor">ยกเลิก</button>
@@ -312,6 +360,11 @@ const dateLabel = (value) => value
                         <tr v-for="round in rounds" :key="round.id" :class="{ current: round.isActive }">
                             <td>
                                 <strong>{{ round.name }}</strong>
+                                <button v-if="round.managementLevelWarnings?.length" type="button" class="level-warning-button" aria-haspopup="dialog" @click="openLevelWarning(round, $event)">
+                                    <span class="level-warning-mark" aria-hidden="true">!</span>
+                                    <span>ตรวจสอบระดับตำแหน่ง <b>{{ round.managementLevelWarnings.length }} คน</b></span>
+                                    <span class="level-warning-arrow" aria-hidden="true">›</span>
+                                </button>
                                 <span
                                     v-if="round.readiness && !round.readiness.ready"
                                     class="readiness-badge"
@@ -326,7 +379,7 @@ const dateLabel = (value) => value
                             </td>
                             <td>
                                 <span class="status-badge" :class="round.isActive ? 'open' : 'closed'">
-                                    <i v-if="round.isActive" aria-hidden="true"></i>{{ round.isActive ? 'เปิดอยู่' : 'ปิดแล้ว' }}
+                                    <i v-if="round.isActive" aria-hidden="true"></i>{{ round.isActive ? 'เปิดอยู่' : (round.isClosed ? 'สิ้นสุดแล้ว' : 'ยังไม่เปิด') }}
                                 </span>
                             </td>
                             <td>
@@ -339,7 +392,7 @@ const dateLabel = (value) => value
                                         @click="closeRound(round)"
                                     >สิ้นสุดรอบ</button>
                                     <button
-                                        v-if="!round.isActive"
+                                        v-if="!round.isActive && !round.isClosed"
                                         type="button"
                                         class="activate-button"
                                         :disabled="round.readiness && !round.readiness.ready"
@@ -360,10 +413,58 @@ const dateLabel = (value) => value
                 <button type="button" class="create-button" @click="openCreate">+ เปิดรอบใหม่</button>
             </div>
         </section>
+        <Teleport to="body">
+            <div v-if="warningRound" class="level-warning-backdrop" @click.self="closeLevelWarning" @keydown.esc.stop.prevent="closeLevelWarning">
+                <section ref="warningDialog" class="level-warning-dialog" role="dialog" aria-modal="true" aria-labelledby="level-warning-title" aria-describedby="level-warning-description" @keydown="trapWarningFocus">
+                    <header class="level-warning-dialog-head">
+                        <div class="level-warning-dialog-title">
+                            <span class="level-warning-dialog-icon" aria-hidden="true">!</span>
+                            <div><h2 id="level-warning-title">ตรวจสอบระดับตำแหน่ง</h2><p>{{ warningRound.name }}</p></div>
+                        </div>
+                        <button type="button" class="level-warning-close" aria-label="ปิดรายชื่อ" @click="closeLevelWarning">×</button>
+                    </header>
+                    <div class="level-warning-dialog-body">
+                        <p id="level-warning-description">รอบนี้อ้างอิงระดับความคาดหวังจากระดับตำแหน่ง แต่บุคลากรสายบริหารต่อไปนี้ยังไม่มีระดับตำแหน่งที่พร้อมใช้</p>
+                        <div class="level-warning-list-head"><h3>บุคลากรที่ต้องตรวจสอบ</h3><span>{{ warningRound.managementLevelWarnings.length }} คน</span></div>
+                        <ul class="level-warning-people"><li v-for="(person, index) in warningRound.managementLevelWarnings" :key="person.id"><span class="level-warning-person-number" aria-hidden="true">{{ index + 1 }}</span><span>{{ person.name }}</span></li></ul>
+                        <p class="level-warning-guidance">{{ warningRound.isClosed ? 'รอบนี้สิ้นสุดแล้ว รายการนี้แสดงเพื่อการตรวจสอบข้อมูลย้อนหลัง' : 'กรุณาให้ Admin ตรวจสอบระดับตำแหน่งของบุคลากรและข้อมูลที่บันทึกไว้ในรอบนี้ ก่อนเริ่มประเมิน' }}</p>
+                    </div>
+                    <footer class="level-warning-dialog-footer"><button type="button" @click="closeLevelWarning">ปิดรายชื่อ</button></footer>
+                </section>
+            </div>
+        </Teleport>
     </section>
 </template>
 
 <style scoped>
+.level-warning-button { display: flex; align-items: center; gap: 7px; width: fit-content; max-width: 100%; min-height: 36px; margin-top: 7px; padding: 6px 9px; border: 1px solid #ead6b5; border-radius: 6px; background: #fffbf3; color: #855713; font: inherit; font-size: 13px; line-height: 1.5; text-align: left; cursor: pointer; transition: background .15s ease, border-color .15s ease; }
+.level-warning-button:hover { background: #fff3dc; border-color: #cfad78; }
+.level-warning-button b { font-weight: 700; white-space: nowrap; }
+.level-warning-mark { display: inline-grid; place-items: center; flex: 0 0 15px; width: 15px; height: 15px; border: 1px solid currentColor; border-radius: 50%; font-size: 11px; font-weight: 700; line-height: 1; }
+.level-warning-arrow { margin-left: 4px; font-size: 20px; line-height: 1; }
+.level-warning-button:focus-visible,.level-warning-dialog button:focus-visible { outline: 2px solid #a76b1b; outline-offset: 3px; }
+.level-warning-backdrop { position: fixed; inset: 0; z-index: 1100; display: grid; place-items: center; padding: 20px; background: rgb(23 31 42 / .42); font-family: 'Sarabun', sans-serif; color: #26313d; }
+.level-warning-dialog { display: flex; flex-direction: column; width: min(520px, 100%); max-height: 85dvh; overflow: hidden; border: 1px solid #e2e5e9; border-radius: 14px; background: #fff; box-shadow: 0 20px 65px rgb(15 23 42 / .16); }
+.level-warning-dialog-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding: 22px; border-bottom: 1px solid #e9ecf0; }
+.level-warning-dialog-title { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.level-warning-dialog-icon { display: grid; place-items: center; flex: 0 0 38px; width: 38px; height: 38px; border-radius: 10px; background: #fff3dc; color: #855713; font-size: 23px; font-weight: 600; }
+.level-warning-dialog h2 { margin: 0; font-size: 17px; line-height: 1.5; font-weight: 700; }
+.level-warning-dialog-head p { margin: 3px 0 0; font-size: 13px; line-height: 1.6; color: #626d7b; overflow-wrap: anywhere; }
+.level-warning-close { display: grid; place-items: center; flex: 0 0 36px; width: 36px; height: 36px; padding: 0; border: 1px solid #e2e5e9; border-radius: 7px; background: #fff; color: #626d7b; font-size: 23px; cursor: pointer; }
+.level-warning-close:hover { background: #f3f5f7; color: #26313d; }
+.level-warning-dialog-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 20px 22px; }
+.level-warning-dialog-body > p { margin: 0; font-size: 14px; line-height: 1.8; }
+.level-warning-list-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 20px; padding-bottom: 10px; border-bottom: 1px solid #e9ecf0; }
+.level-warning-list-head h3 { margin: 0; font-size: 13px; font-weight: 600; }
+.level-warning-list-head > span { padding: 2px 9px; border-radius: 5px; background: #f1f3f5; color: #626d7b; font-size: 13px; white-space: nowrap; }
+.level-warning-people { list-style: none; margin: 0; padding: 0; }
+.level-warning-people li { display: flex; align-items: baseline; gap: 12px; padding: 12px 0; border-bottom: 1px solid #edf0f3; font-size: 14px; line-height: 1.7; overflow-wrap: anywhere; }
+.level-warning-person-number { flex: 0 0 20px; color: #7b8592; font-size: 13px; font-variant-numeric: tabular-nums; }
+.level-warning-dialog-body > .level-warning-guidance { margin-top: 16px; padding: 12px; border-radius: 7px; background: #f5f7f9; color: #626d7b; font-size: 13px; }
+.level-warning-dialog-footer { display: flex; justify-content: flex-end; padding: 14px 22px; border-top: 1px solid #e9ecf0; background: #fafbfc; }
+.level-warning-dialog-footer button { min-height: 42px; padding: 8px 18px; border: 1px solid #d5dbe2; border-radius: 7px; background: #fff; color: #26313d; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.level-warning-dialog-footer button:hover { background: #f0f3f6; }
+@media (max-width: 600px) { .level-warning-backdrop { padding: 14px; } .level-warning-dialog-head { padding: 16px; } .level-warning-dialog-body { padding: 16px; } .level-warning-dialog-footer { padding: 12px 16px; } .level-warning-dialog h2 { font-size: 16px; } .level-warning-close { width: 44px; height: 44px; flex-basis: 44px; } .level-warning-dialog-footer button { min-height: 44px; width: 100%; } }
 .field .expect-row { display: flex !important; gap: 8px; }
 .field .expect-row select { flex: 1; min-width: 0; }
 .round-page { --ink: oklch(29% .035 253); --muted: oklch(61% .035 253); --line: oklch(89% .018 253); --surface: oklch(99% .005 253); --canvas: oklch(97% .012 253); --accent: oklch(53% .145 165); --accent-dark: oklch(43% .12 165); --accent-soft: oklch(95% .045 165); width: 100%; color: var(--ink); font-family: 'Sarabun', sans-serif; font-size: 14px; line-height: 1.6; font-synthesis-weight: none; }

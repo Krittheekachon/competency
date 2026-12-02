@@ -95,6 +95,13 @@ class DashboardController extends Controller
 
         $currentUser = auth()->user()->loadMissing('role');
         $role = $this->roleKeyForUser($currentUser);
+        if (in_array($role, ['hr', 'admin'], true)) {
+            app(\App\Services\AssessmentRoundClosureService::class)->closeExpired();
+        }
+        if ($role === 'director') {
+            return $this->directorDashboard($currentUser);
+        }
+
         $competencyTypes = $role === 'admin'
             ? CompetencyType::orderBy('code')->get()->map(fn (CompetencyType $type) => [
                 'id' => $type->id,
@@ -174,7 +181,7 @@ class DashboardController extends Controller
             );
         }
         $fcTopicApprovalModule = $this->fcTopicApprovalModuleForReviewer($currentUser);
-        $assessmentApprovalModule = $this->assessmentApprovalModuleForReviewer($currentUser);
+        $assessmentApprovalModule = $this->withDirectorAssessmentApprovals($this->assessmentApprovalModuleForReviewer($currentUser), $currentUser);
         $reviewerTeamUsers = ($assessmentApprovalModule['enabled'] ?? false)
             && ! in_array($role, ['supervisor', 'dept_head', 'division_head', 'academic_department_head', 'deputy_dean', 'assistant_dean'], true)
             ? $this->dashboardUsersForReviewer($currentUser, ['assessment'])
@@ -211,6 +218,15 @@ class DashboardController extends Controller
                 'label' => AssessmentMethodResolver::label(AssessmentMethodResolver::STANDARD),
             ],
         ];
+
+        $lifecycle = app(\App\Services\CompetencyLifecycleService::class);
+        if ($lifecycle->enabled() && in_array($role, ['admin', 'hr'], true)) {
+            $selfServicePayload['competencyLifecycle'] = $lifecycle->dashboardPayload($currentUser);
+        }
+        $parallelNavigation = app(\App\Services\DirectorParallelAssessmentService::class)->navigation($currentUser);
+        if ($parallelNavigation) {
+            $selfServicePayload['directorParallelNavigation'] = $parallelNavigation;
+        }
 
         return match ($role) {
             'admin' => Inertia::render('Admin/Dashboard', [
@@ -363,6 +379,51 @@ class DashboardController extends Controller
         };
     }
 
+    private function directorDashboard(User $user)
+    {
+        $round = DB::table('assessment_rounds')->where('is_active', true)->orderByDesc('id')->first();
+        $today = Carbon::today(config('app.timezone'));
+        $windowStatus = 'unavailable';
+        if ($round?->self_assess_start && $round?->self_assess_end) {
+            $windowStatus = $today->lt(Carbon::parse($round->self_assess_start)) ? 'upcoming'
+                : ($today->gt(Carbon::parse($round->self_assess_end)->startOfDay()) ? 'closed' : 'open');
+        }
+
+        $parallel = app(\App\Services\DirectorParallelAssessmentService::class);
+        $parallelNavigation = $parallel->navigation($user);
+        $evidenceRequests = $parallel->evidenceRequestsFor($user, (int) ($round?->id ?? 0));
+        $approvalModule = $this->withDirectorAssessmentApprovals($this->assessmentApprovalModuleForReviewer($user), $user);
+
+        return Inertia::render('Director/Dashboard', [
+            ...(($approvalModule['directorParallel']['enabled'] ?? false) ? ['assessmentApprovalModule' => $approvalModule] : []),
+            'directorParallelSelf' => ['items' => collect($parallel->inbox($user)['items'])->where('actorRole', 'director')->values()->all()],
+            'directorParallelSubmission' => $parallel->submissionProgress($user, (int) ($round?->id ?? 0)),
+            'directorParallelEnabled' => $parallel->configuredFor($user, (int) ($round?->id ?? 0)),
+            ...($parallelNavigation ? ['directorParallelNavigation' => $parallelNavigation] : []),
+            ...($evidenceRequests ? ['directorParallelEvidenceRequestedIds' => $evidenceRequests] : []),
+            'roleKey' => 'director',
+            'currentUser' => $this->currentUserPayload($user),
+            'currentUserCompetencies' => $this->assignedCompetenciesForUser($user),
+            'currentUserFcTopicSelection' => $this->fcTopicSelectionPayloadForUser($user),
+            'currentUserCompetencyGaps' => $this->competencyGapsForUser($user),
+            'currentUserIdp' => $this->currentUserIdpPayload($user),
+            'currentUserApprovedIdpActivities' => $this->currentUserApprovedIdpActivities($user, null),
+            'idpFillMode' => app(\App\Services\IdpFillMode::class)->current(),
+            'learningMethods' => $this->canonicalLearningMethods(),
+            'hrCatalogItems' => $this->learningCatalogItems(),
+            'idpLearningMethods' => $this->idpLearningMethods(),
+            'facultyIdpReadiness' => $round && $this->facultyIdpPlans->isFacultyRound((int) $round->id)
+                ? $this->facultyIdpPlans->readiness((int) $user->id, (int) $round->id) : null,
+            'activeCycleName' => $round?->name,
+            'activeAssessmentMethod' => $this->assessmentMethods->forActiveRound(),
+            'selfAssessmentWindow' => [
+                'status' => $windowStatus,
+                'startDate' => $round?->self_assess_start,
+                'endDate' => $round?->self_assess_end,
+            ],
+        ]);
+    }
+
     /**
      * Read-only IDP history of the signed-in user across every assessment round.
      * One plan per IDP item (latest item per competency gap), matching the item-level approval flow.
@@ -450,7 +511,7 @@ class DashboardController extends Controller
             ])
             ->groupBy('idp_item_id');
 
-        $idpChain = collect($this->reviewerChainResolver->payloadForUser($user, 'idp'))->keyBy('step');
+        $idpChain = collect($this->reviewerChainPayloadForUser($user, 'idp'))->keyBy('step');
         $fillMode = app(\App\Services\IdpFillMode::class);
 
         $plans = $items->map(function (object $item) use ($coveredGapIdsByItem, $gapsById, $activitiesByItem, $reviewsByItem, $idpChain, $fillMode): array {
@@ -635,12 +696,14 @@ class DashboardController extends Controller
                 'assessment_rounds.year',
                 'assessment_rounds.assessment_method',
                 'assessment_rounds.assessment_method_version',
+                'assessment_rounds.topic_assignment_mode',
                 'assessment_rounds.expected_level_mode',
                 'assessment_rounds.expected_level_fixed',
                 'assessment_rounds.self_assess_start',
                 'assessment_rounds.self_assess_end',
                 'assessment_rounds.supervisor_assess_end',
                 'assessment_rounds.is_active',
+                'assessment_rounds.closed_at',
                 DB::raw('COALESCE(submitted_users.submitted_user_count, 0) as submitted_user_count'),
             ])
             ->orderByDesc('assessment_rounds.is_active')
@@ -653,9 +716,12 @@ class DashboardController extends Controller
                 'year' => (int) $round->year,
                 'assessmentMethod' => $round->assessment_method,
                 'assessmentMethodVersion' => (int) $round->assessment_method_version,
+                'topicAssignmentMode' => $round->topic_assignment_mode,
+                'topicAssignmentLocked' => $this->fcSelectionRules->topicAssignmentLocked((int) $round->id),
                 'assessmentMethodLabel' => AssessmentMethodResolver::label($round->assessment_method),
                 'expectedLevelMode' => $round->expected_level_mode,
                 'expectedLevelFixed' => $round->expected_level_fixed === null ? null : (int) $round->expected_level_fixed,
+                'managementLevelWarnings' => app(\App\Services\ManagementExpectedLevelPolicy::class)->missingLevelsForRound((int) $round->id),
                 'expectedLevelLocked' => DB::table('competency_gaps')
                     ->join('assessments', 'assessments.id', '=', 'competency_gaps.assessment_id')
                     ->where('assessments.assessment_round_id', $round->id)
@@ -664,6 +730,7 @@ class DashboardController extends Controller
                 'selfAssessEnd' => $round->self_assess_end,
                 'supervisorAssessEnd' => $round->supervisor_assess_end,
                 'isActive' => (bool) $round->is_active,
+                'isClosed' => $round->closed_at !== null,
                 'submittedUserCount' => (int) $round->submitted_user_count,
                 'assessmentMethodLocked' => (int) $round->submitted_user_count > 0,
                 'eligibleUserCount' => (int) $eligibleUserCount,
@@ -945,6 +1012,15 @@ class DashboardController extends Controller
 
     private function reviewerChainPayloadForUser(User $user, string $chainType = 'assessment'): array
     {
+        if ($chainType === 'idp' && $user->hasRole('director')) {
+            $idpParallel = app(\App\Services\DirectorParallelIdpService::class);
+            if ($idpParallel->configured($user)) return $idpParallel->steps($user);
+        }
+        $parallel = app(\App\Services\DirectorParallelAssessmentService::class);
+        $assessmentRoundId = (int) ($user->assessment_round_id ?? 0) ?: (int) $this->activeRoundId();
+        if ($chainType === 'assessment' && $parallel->configuredFor($user, $assessmentRoundId)) {
+            return $parallel->configuredReviewerSteps($user, $assessmentRoundId);
+        }
         $roundId = (int) ($user->assessment_round_id ?? 0) ?: 'current';
         $cacheKey = $user->id.':'.$chainType.':'.$roundId;
 
@@ -1068,6 +1144,10 @@ class DashboardController extends Controller
 
     private function structureIssuesForUser(User $user, string $department): array
     {
+        if ($user->hasRole('director')) {
+            return app(\App\Services\DirectorAssessmentAccess::class)->organizationReady($user)
+                ? [] : ['กรุณาตรวจตำแหน่งของ ผอ. และระดับที่รอบนี้กำหนด โดยไม่ระบุสังกัด'];
+        }
         $issues = [];
         $roleKey = $this->roleKeyForUser($user);
 
@@ -1093,7 +1173,8 @@ class DashboardController extends Controller
             if (! DB::table('position_titles')->where('id', $user->position_title_id)->where('workline_id', $worklineId)->exists()) {
                 $issues[] = 'กรุณาเลือกตำแหน่งจากทะเบียนของสายบริหาร';
             }
-            if (! $user->level || ! DB::table('levels')->where('workline_id', $worklineId)->where('name', $user->level)->exists()) {
+            if (! app(\App\Services\ManagementExpectedLevelPolicy::class)->allowsMissingLevel($user)
+                && (! $user->level || ! DB::table('levels')->where('workline_id', $worklineId)->where('name', $user->level)->exists())) {
                 $issues[] = 'ยังไม่ได้กำหนดระดับตำแหน่งในสายบริหาร';
             }
             return $issues;
@@ -1143,7 +1224,7 @@ class DashboardController extends Controller
             if (! $levelExists) {
                 $issues[] = 'ระดับตำแหน่งนี้ไม่มีในโครงสร้างปัจจุบัน';
             }
-        } else {
+        } elseif (! app(\App\Services\ManagementExpectedLevelPolicy::class)->allowsMissingLevel($user)) {
             $issues[] = 'ยังไม่ได้กำหนดระดับตำแหน่ง';
         }
 
@@ -1514,6 +1595,14 @@ class DashboardController extends Controller
                         ? $this->positionTitles->positionIds((int) $rule->position_title_id)
                         : [(int) $rule->position_id];
 
+                    if ($positionIds === [] && $rule->position_title_id) {
+                        return collect([(object) [
+                            'assessment_round_id' => $rule->assessment_round_id,
+                            'position_id' => 'title:'.$rule->position_title_id,
+                            'required_fc_count' => $rule->required_fc_count,
+                        ]]);
+                    }
+
                     return collect($positionIds)->map(fn (int $positionId): object => (object) [
                         'assessment_round_id' => $rule->assessment_round_id,
                         'position_id' => $positionId,
@@ -1689,8 +1778,10 @@ class DashboardController extends Controller
             ->values();
         $shouldFilterFc = (int) ($fcSelection['requiredCount'] ?? 0) > 0;
 
+        $retiredIds = app(\App\Services\CompetencyLifecycleService::class)->hiddenSelfAssessmentIds((int) $user->id, (int) $activeRoundId);
         $assignedRows = $expectationRows
             ->merge($positionRows)
+            ->reject(fn (object $item): bool => in_array((int) $item->id, $retiredIds, true))
             ->sortBy('code')
             ->unique('id')
             ->when($shouldFilterFc, fn ($items) => $items->filter(function (object $item) use ($selectedApprovedFcIds): bool {
@@ -1769,7 +1860,9 @@ class DashboardController extends Controller
 
         $requiredCount = $this->fcSelectionRules->requiredCount((int) $positionTitleId, $positionId ?: null, (int) $roundId, $user->department);
 
+        $retiredIds = app(\App\Services\CompetencyLifecycleService::class)->retiredIds((int) $roundId);
         $availableCompetencies = DB::table('position_competencies')
+            ->whereNotIn('position_competencies.competency_id', $retiredIds)
             ->join('competencies', 'position_competencies.competency_id', '=', 'competencies.id')
             ->join('competency_types', 'competencies.competency_type_id', '=', 'competency_types.id')
             ->where('position_competencies.position_title_id', $positionTitleId)
@@ -1892,6 +1985,14 @@ class DashboardController extends Controller
             ->map(fn ($id): int => (int) $id)
             ->unique()
             ->values();
+        if (config('director_parallel_assessment.enabled', false)) {
+            $parallelOwners = DB::table('fc_topic_selections')->where('assessment_round_id', $roundId)
+                ->where('submitted_to', $reviewer->id)->where('status', 'submitted')->pluck('user_id');
+            $parallel = app(\App\Services\DirectorParallelAssessmentService::class);
+            $eligible = User::query()->whereIn('id', $parallelOwners)->get()
+                ->filter(fn (User $owner) => $parallel->configuredFor($owner, (int) $roundId))->pluck('id');
+            $employeeIds = $employeeIds->merge($eligible)->unique()->values();
+        }
 
         if ($employeeIds->isEmpty()) {
             return ['enabled' => false, 'items' => []];
@@ -1953,6 +2054,27 @@ class DashboardController extends Controller
                 ];
             })->values()->all(),
         ];
+    }
+
+    private function withDirectorAssessmentApprovals(array $module, User $reviewer): array
+    {
+        $parallel = app(\App\Services\DirectorParallelAssessmentService::class)->approvalModule($reviewer);
+        if ($parallel['enabled']) {
+            // A submitted director topic has one runtime flow, even when old
+            // sequential reviewer assignments still reference the same person.
+            $parallelUsers = array_column($parallel['items'], 'userId');
+            $module['items'] = array_values(array_filter($module['items'] ?? [],
+                fn ($item) => ! in_array((int) $item['employeeId'], $parallelUsers, true)));
+            $remaining = collect($module['items']);
+            $module['pendingCount'] = $remaining->sum(fn ($item) => count($item['competencies'] ?? []));
+            $module['pendingPeopleCount'] = $remaining->where('isPending', true)->count();
+            $module['forwardedCount'] = $remaining->where('isForwarded', true)->count();
+            $module['approvedCount'] = $remaining->where('isApproved', true)->count();
+            $module['enabled'] = true;
+            $module['directorParallel'] = $parallel;
+        }
+
+        return $module;
     }
 
     private function assessmentApprovalModuleForReviewer(User $reviewer): array
@@ -2788,6 +2910,9 @@ class DashboardController extends Controller
     private function idpReviewItemsForReviewer(User $reviewer, ?int $assessmentRoundId): array
     {
         $items = DB::table('idp_items')
+            ->whereNotExists(function ($query): void {
+                $query->selectRaw('1')->from('director_idp_attempts')->whereColumn('director_idp_attempts.idp_item_id', 'idp_items.id')->where('director_idp_attempts.stage', 'plan');
+            })
             ->join('idps', 'idp_items.idp_id', '=', 'idps.id')
             ->join('users', 'idps.user_id', '=', 'users.id')
             ->join('competency_gaps', 'idp_items.competency_gap_id', '=', 'competency_gaps.id')

@@ -2,6 +2,7 @@
 import { Head, router, usePage } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 import SidebarBrand from '../../Components/SidebarBrand.vue';
+import DirectorParallelNavigation from '../../Components/DirectorParallelNavigation.vue';
 import MobileSidebarClose from '../../Components/MobileSidebarClose.vue';
 import FacultyOverview from '../Analytics/FacultyOverview.vue';
 import HeadDashboard from '../Head/Dashboard.vue';
@@ -30,7 +31,7 @@ const props = defineProps({
 
 const page = usePage();
 const isSidebarOpen = ref(true);
-const activePage = ref('faculty-assessment-overview');
+const activePage = ref(typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('page') === 'manager-assessment-approval' ? 'manager-assessment-approval' : 'faculty-assessment-overview');
 const fcTopicApprovalModule = computed(() => page.props.fcTopicApprovalModule || { enabled: false, items: [] });
 const assessmentApprovalModule = computed(() => page.props.assessmentApprovalModule || { enabled: false, items: [] });
 const idpReviewModule = computed(() => page.props.idpReviewModule || { enabled: false, assignmentCount: 0 });
@@ -91,6 +92,7 @@ const logout = () => router.post(route('logout'));
             </button>
 
             <nav class="sb-nav">
+                <DirectorParallelNavigation />
                 <div v-for="section in sections" :key="section.title">
                     <div class="nav-sec">{{ section.title }}</div>
                     <button

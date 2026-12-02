@@ -710,6 +710,56 @@ class StructureController extends Controller
         return back()->with('success', 'ลบหน่วยงานเรียบร้อยแล้ว');
     }
 
+    public function importLevels(Request $request): RedirectResponse
+    {
+        $data = $request->validate([
+            'workline_name' => ['required', 'string', 'exists:worklines,name'],
+            'source_workline_names' => ['required', 'array', 'min:1'],
+            'source_workline_names.*' => ['required', 'string', 'distinct', 'exists:worklines,name'],
+        ], [
+            'source_workline_names.required' => 'กรุณาเลือกสายงานที่ต้องการใช้เป็นพรีเซต',
+        ]);
+
+        $normalizer = app(\App\Services\SsoWorklineNormalizer::class);
+        if ($normalizer->structureType($data['workline_name']) !== 'management') {
+            throw ValidationException::withMessages(['workline_name' => 'ใช้พรีเซตระดับตำแหน่งได้เฉพาะสายบริหารและผู้อำนวยการ']);
+        }
+        foreach ($data['source_workline_names'] as $source) {
+            if (! in_array($normalizer->structureType($source), ['academic', 'support'], true)) {
+                throw ValidationException::withMessages(['source_workline_names' => 'กรุณาเลือกพรีเซตจากสายวิชาการหรือสายสนับสนุน']);
+            }
+        }
+
+        DB::transaction(function () use ($data): void {
+            $targetId = DB::table('worklines')->where('name', $data['workline_name'])->lockForUpdate()->value('id');
+            $existingNames = DB::table('levels')->where('workline_id', $targetId)->whereNull('job_family_id')->pluck('name');
+            $levels = DB::table('levels')->join('worklines', 'worklines.id', '=', 'levels.workline_id')
+                ->whereIn('worklines.name', $data['source_workline_names'])->whereNull('levels.job_family_id')
+                ->orderBy('levels.id')->get(['levels.name', 'levels.expected_level']);
+            if ($levels->isEmpty()) {
+                throw ValidationException::withMessages(['source_workline_names' => 'สายงานที่เลือกยังไม่มีระดับตำแหน่งสำหรับใช้เป็นพรีเซต']);
+            }
+            $newLevels = $levels->reject(fn (object $level): bool => $existingNames->contains($level->name))->groupBy('name');
+            foreach ($newLevels as $name => $rows) {
+                if ($rows->pluck('expected_level')->uniqueStrict()->count() > 1) {
+                    throw ValidationException::withMessages([
+                        'source_workline_names' => "ระดับตำแหน่ง {$name} มีค่าความคาดหวังต่างกัน กรุณาเลือกทีละสายงานหรือเพิ่มระดับนี้เอง",
+                    ]);
+                }
+            }
+            $now = now();
+            foreach ($newLevels as $name => $rows) {
+                DB::table('levels')->insert([
+                    'workline_id' => $targetId, 'job_family_id' => null,
+                    'name' => $name, 'expected_level' => $rows->first()->expected_level,
+                    'created_at' => $now, 'updated_at' => $now,
+                ]);
+            }
+        });
+
+        return back()->with('success', 'เพิ่มระดับตำแหน่งจากพรีเซตแล้ว โดยคงระดับเดิมที่มีอยู่ไว้');
+    }
+
     public function storeLevel(Request $request): RedirectResponse
     {
         $worklineId = $this->worklineId($request->string('workline_name')->toString() ?: null);

@@ -70,6 +70,10 @@ class IdpApprovalController extends Controller
             $step = (int) $item->current_review_step;
             $now = now();
 
+            $parallel = app(\App\Services\DirectorParallelIdpService::class);
+            $attempt = $parallel->attempt('plan', (int) $item->id, (int) $item->submission_version);
+            if ($attempt && $parallel->decide($attempt, auth()->user(), 'approved', $validated)) return;
+
             $this->recordDecision(
                 $item,
                 $step,
@@ -80,7 +84,7 @@ class IdpApprovalController extends Controller
                 $now
             );
 
-            $nextStep = $this->reviewWorkflow->nextStep($item, $step);
+            $nextStep = $attempt ? null : $this->reviewWorkflow->nextStep($item, $step);
             $newStatus = $nextStep
                 ? $this->reviewWorkflow->statusForStep($nextStep)
                 : 'approved';
@@ -132,6 +136,9 @@ class IdpApprovalController extends Controller
             $comment = trim($validated['comment']);
             $now = now();
 
+            $parallel = app(\App\Services\DirectorParallelIdpService::class);
+            $attempt = $parallel->attempt('plan', (int) $item->id, (int) $item->submission_version);
+            if ($attempt) $parallel->decide($attempt, auth()->user(), 'rejected', $validated);
             $this->recordDecision($item, $step, 'rejected', $comment, $now);
 
             DB::table('idp_items')->where('id', $item->id)->update([

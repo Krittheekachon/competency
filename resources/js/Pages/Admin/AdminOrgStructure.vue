@@ -65,6 +65,9 @@ const AdminOrgStructure = defineComponent({ name: "AdminOrgStructure", props: ["
     const competencyTypeList = ref<any[]>([...((__props as any).competencyTypes || [])]);
     const [activeTab, setActiveTab] = useState("chart");
     const [activeLevelWorkline, setActiveLevelWorkline] = useState("");
+    const presetSources = ref<string[]>([]);
+    const presetSaving = ref(false);
+    const presetError = ref("");
     const [editingItem, setEditingId] = useState<any>(null);
     const [newValue, setNewValue] = useState("");
     const [editExpectedLevel, setEditExpectedLevel] = useState("1");
@@ -232,6 +235,21 @@ const AdminOrgStructure = defineComponent({ name: "AdminOrgStructure", props: ["
           setIsSavingAddItem(false);
           showPersistError(errors);
         }
+      });
+    };
+    const importLevelPresets = (worklineName: string) => {
+      if (presetSaving.value || !presetSources.value.length) return;
+      presetSaving.value = true;
+      presetError.value = "";
+      router.post(route("admin.structure.levels.import"), {
+        workline_name: worklineName,
+        source_workline_names: [...presetSources.value],
+      }, {
+        preserveScroll: true,
+        preserveState: true,
+        onSuccess: (page: any) => { syncStructureFromPage(page); presetSources.value = []; },
+        onError: (errors: any) => { presetError.value = String(Object.values(errors)[0] || "ไม่สามารถเพิ่มระดับจากพรีเซตได้"); },
+        onFinish: () => { presetSaving.value = false; },
       });
     };
     const putStructure = (routeName: string, payload: any, onSuccess: () => void) => {
@@ -1414,6 +1432,8 @@ const AdminOrgStructure = defineComponent({ name: "AdminOrgStructure", props: ["
             const directLevels = selectedWorkline ? levelItemsForWorkline(selectedWorkline) : [];
             const sortedDirectLevels = sortedLevelItemsForWorkline(selectedWorkline, directLevels);
             const matrixRows = sortedDirectLevels.map((name) => ({ name }));
+            const presetWorklines = worklines.filter((wl) => ["สนับสนุน", "วิชาการ"].includes(normalizeWorklineName(wl)));
+            const newPresetNames = new Set(presetSources.value.flatMap((source) => levelItemsForWorkline(source)).filter((name) => !directLevels.includes(name)));
 
             return (
               <div class="structure-pane level-redesign">
@@ -1438,7 +1458,7 @@ const AdminOrgStructure = defineComponent({ name: "AdminOrgStructure", props: ["
                         {worklines.map((wl) => {
                           const isActive = wl === selectedWorkline;
                           return (
-                            <button key={wl} type="button" class={`level-nav-item ${isActive ? "active" : ""}`} onClick={() => setActiveLevelWorkline(wl)}>
+                            <button key={wl} type="button" disabled={presetSaving.value} class={`level-nav-item ${isActive ? "active" : ""}`} onClick={() => { setActiveLevelWorkline(wl); presetSources.value = []; presetError.value = ""; }}>
                               <span>
                                 <strong>{wl}</strong>
                               </span>
@@ -1452,10 +1472,49 @@ const AdminOrgStructure = defineComponent({ name: "AdminOrgStructure", props: ["
                       <div class="level-workspace-head">
 	                        <div>
 	                          <div class="level-kicker">กำลังจัดการ</div>
-	                          <div class="level-workline-title">{selectedWorkline}</div>
+	                          <div class="level-workline-title">{selectedWorkline}{normalizeWorklineName(selectedWorkline) === "บริหาร" ? " / ผู้อำนวยการ" : ""}</div>
 	                        </div>
 	                      </div>
 
+                      {normalizeWorklineName(selectedWorkline) === "บริหาร" && <section class="level-presets" aria-labelledby="level-presets-title">
+                        <header class="level-presets-heading">
+                          <h3 id="level-presets-title">เพิ่มระดับจากสายงานอื่น</h3>
+                          <p>เลือกสายงานเพื่อดูพรีเซต แล้วเพิ่มระดับที่ต้องการใช้</p>
+                        </header>
+                        <div class="level-presets-grid">
+                        {presetWorklines.map((source, sourceIndex) => {
+                          const checked = presetSources.value.includes(source);
+                          const names = sortedLevelItemsForWorkline(source, levelItemsForWorkline(source));
+                          const newCount = names.filter((name) => !directLevels.includes(name)).length;
+                          return <div key={source} class={`level-preset-source ${checked ? "is-selected" : ""}`}>
+                            <label class="level-preset-label">
+                              <input type="checkbox" checked={checked} aria-controls={`level-preset-list-${sourceIndex}`} aria-expanded={checked} disabled={presetSaving.value || !names.length} onChange={(event) => {
+                                presetSources.value = (event.target as HTMLInputElement).checked ? [...presetSources.value, source] : presetSources.value.filter((name) => name !== source);
+                                presetError.value = "";
+                              }} />
+                              <span class="level-preset-source-title"><strong>{source}</strong><small>{names.length ? `${names.length} ระดับ · เพิ่มใหม่ได้ ${newCount} ระดับ` : "ยังไม่มีระดับตำแหน่ง"}</small></span>
+                              <span class="level-preset-selection" aria-hidden="true">{checked ? "เลือกแล้ว" : "เลือกใช้"}</span>
+                            </label>
+                            {checked && <ul id={`level-preset-list-${sourceIndex}`} class="level-preset-preview">{names.map((name) => {
+                              const exists = directLevels.includes(name);
+                              const expected = expectedLevelForItem(source, name);
+                              return <li key={name} class={exists ? "is-existing" : ""}>
+                                <span class="level-preset-name">{name}</span>
+                                <span class={`level-preset-status ${exists ? "is-existing" : expected ? "is-new" : "is-unset"}`}>{exists ? "มีอยู่แล้ว" : expected ? `Level ${expected}` : "ยังไม่ตั้งค่า"}</span>
+                              </li>;
+                            })}</ul>}
+                          </div>;
+                        })}
+                        </div>
+                        {presetError.value && <p class="level-preset-error" role="alert">{presetError.value}</p>}
+                        <footer class="level-presets-footer">
+                          <div class="level-presets-summary" aria-live="polite">
+                            <strong>{presetSources.value.length ? newPresetNames.size ? `พร้อมเพิ่ม ${newPresetNames.size} ระดับ` : "มีระดับที่เลือกครบแล้ว" : "ยังไม่ได้เลือกพรีเซต"}</strong>
+                            <span>คงระดับและค่าความคาดหวังเดิมไว้ · เพิ่มระดับเองได้ตามปกติ</span>
+                          </div>
+                          <button type="button" class="btn btn-p" disabled={presetSaving.value || !newPresetNames.size} onClick={() => importLevelPresets(selectedWorkline)}>{presetSaving.value ? "กำลังเพิ่ม..." : newPresetNames.size ? `เพิ่ม ${newPresetNames.size} ระดับ` : "เพิ่มระดับที่เลือก"}</button>
+                        </footer>
+                      </section>}
                       <div class="level-panel-grid">
                         <div class="level-panel main-level-panel">
                           <div class="level-panel-head">
@@ -1711,6 +1770,55 @@ const AdminOrgStructure = defineComponent({ name: "AdminOrgStructure", props: ["
         .structure-tabs { display: flex; gap: 4px; padding: 4px; width: fit-content; max-width: 100%; overflow-x: auto; border: 1px solid var(--border); border-radius: var(--r); background: #fff; }
         .structure-tab { flex: 0 0 auto; border: 0; border-radius: 6px; background: transparent; color: var(--text2); cursor: pointer; font-size: 13px; font-weight: 600; padding: 8px 12px; }
         .structure-tab.active { background: var(--blue); color: #fff; }
+        .level-presets { min-width: 0; overflow: hidden; border: 1px solid #dce1e7; border-radius: 10px; background: #fff; color: #26313d; }
+        .level-presets-heading { padding: 20px 20px 16px; }
+        .level-presets-heading h3 { margin: 0; font-size: 15px; font-weight: 700; line-height: 1.5; }
+        .level-presets-heading p { margin: 4px 0 0; color: #626d7b; font-size: 13px; line-height: 1.6; }
+        .level-presets-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; padding: 0 20px 20px; align-items: start; }
+        .level-preset-source { min-width: 0; border: 1px solid #dce1e7; border-radius: 8px; overflow: hidden; transition: border-color .15s ease; }
+        .level-preset-source:hover { border-color: #adb5c0; }
+        .level-preset-source.is-selected { border-color: #c94329; }
+        .level-preset-label { display: flex; align-items: center; gap: 10px; min-height: 76px; padding: 14px; cursor: pointer; background: #fafbfc; }
+        .is-selected > .level-preset-label { background: #fff7f4; }
+        .level-preset-label input[type="checkbox"] { flex: 0 0 18px; width: 18px; height: 18px; margin: 0; accent-color: #c94329; border-radius: 4px; color: #c94329; cursor: pointer; }
+        .level-preset-label input:focus-visible { outline: 2px solid #c94329; outline-offset: 4px; }
+        .level-preset-label:has(input:disabled) { cursor: default; }
+        .level-preset-source-title { display: grid; gap: 3px; min-width: 0; }
+        .level-preset-source-title strong { font-size: 14px; font-weight: 700; }
+        .level-preset-source-title small { font-size: 13px; line-height: 1.5; color: #626d7b; }
+        .level-preset-selection { margin-left: auto; flex-shrink: 0; font-size: 13px; color: #626d7b; }
+        .is-selected .level-preset-selection { color: #a33722; font-weight: 600; }
+        .level-preset-preview { list-style: none; margin: 0; padding: 0 14px; border-top: 1px solid #e8e3df; }
+        .level-preset-preview li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 49px; padding: 10px 0; border-bottom: 1px solid #edf0f3; font-size: 13px; line-height: 1.6; }
+        .level-preset-preview li:last-child { border-bottom: 0; }
+        .level-preset-name { overflow-wrap: anywhere; }
+        .level-preset-preview li.is-existing .level-preset-name { color: #626d7b; }
+        .level-preset-status { padding: 2px 8px; border-radius: 5px; white-space: nowrap; font-size: 13px; font-variant-numeric: tabular-nums; }
+        .level-preset-status.is-new { color: #a33722; background: #fff1eb; font-weight: 600; }
+        .level-preset-status.is-existing, .level-preset-status.is-unset { color: #626d7b; background: #f2f4f6; }
+        .level-presets-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 20px; border-top: 1px solid #e6e9ed; background: #fafbfc; }
+        .level-presets-summary { display: grid; gap: 3px; }
+        .level-presets-summary strong { font-size: 13px; font-weight: 600; }
+        .level-presets-summary span { font-size: 13px; line-height: 1.6; color: #626d7b; }
+        .level-presets-footer .btn { min-height: 42px; flex-shrink: 0; transition: transform .15s ease, background .15s ease; }
+        .level-presets-footer .btn:hover:not(:disabled) { transform: translateY(-1px); }
+        .level-presets-footer .btn:active:not(:disabled) { transform: translateY(0); }
+        .level-presets-footer .btn:focus-visible { outline: 2px solid #c94329; outline-offset: 3px; }
+        .level-preset-error { margin: 0 20px 16px; padding: 10px 12px; border-radius: 6px; background: #fff1ee; color: #a33722; font-size: 13px; }
+        @media (max-width: 900px) {
+          .level-presets-grid { grid-template-columns: minmax(0, 1fr); }
+        }
+        @media (max-width: 480px) {
+          .level-presets-heading { padding: 16px 14px 12px; }
+          .level-presets-grid { padding: 0 14px 14px; gap: 10px; }
+          .level-preset-label { padding: 12px; }
+          .level-preset-selection { display: none; }
+          .level-presets-footer { padding: 14px; gap: 12px; }
+          .level-presets-footer .btn { width: 100%; min-height: 44px; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .level-presets *, .level-presets-footer .btn { transition: none; transform: none; }
+        }
         .structure-shell { min-height: 400px; overflow: hidden; border: 1px solid var(--border); border-radius: var(--r); background: #fff; }
         .structure-shell.workline-shell,
         .structure-shell.catalog-shell,

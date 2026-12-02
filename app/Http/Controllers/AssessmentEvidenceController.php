@@ -67,6 +67,7 @@ class AssessmentEvidenceController extends Controller
         $storedPaths = [];
         try {
             DB::transaction(function () use ($request, $assessment, $competencyId, $links, $files, &$storedPaths): void {
+                $this->lockLifecycleAssessment($request, $competencyId);
                 $now = now();
 
                 foreach ($links as $link) {
@@ -123,7 +124,14 @@ class AssessmentEvidenceController extends Controller
         $assessment = $this->editableAssessment($request, (int) $record->competency_id);
         abort_unless((int) $record->assessment_id === (int) $assessment->id, 403);
 
-        DB::table('assessment_level_evidences')->where('id', $record->id)->delete();
+        if (app(\App\Services\CompetencyLifecycleService::class)->enabled()) {
+            DB::transaction(function () use ($request, $record): void {
+                $this->lockLifecycleAssessment($request, (int) $record->competency_id);
+                DB::table('assessment_level_evidences')->where('id', $record->id)->delete();
+            });
+        } else {
+            DB::table('assessment_level_evidences')->where('id', $record->id)->delete();
+        }
         if ($record->storage_path) {
             Storage::disk('local')->delete($record->storage_path);
         }
@@ -199,6 +207,7 @@ class AssessmentEvidenceController extends Controller
             ->where('assessment_level_evidences.public_id', $evidence)
             ->select(
                 'assessment_level_evidences.storage_path',
+                'assessment_level_evidences.assessment_id',
                 'assessment_level_evidences.original_name',
                 'assessments.user_id',
                 'assessments.assessment_round_id',
@@ -207,11 +216,21 @@ class AssessmentEvidenceController extends Controller
 
         $viewer = $request->user();
         $isOwner = (int) $record->user_id === (int) $viewer->id;
+        abort_if(app(\App\Services\DirectorParallelAssessmentService::class)->isInactiveFinalReviewerForAssessment($viewer, (int) $record->assessment_id), 403);
+        $isParallelReviewer = app(\App\Services\DirectorParallelAssessmentService::class)->canViewEvidence($viewer, (int) $record->assessment_id);
+        if ($viewer->hasRole('director') && ! $isOwner && ! $isParallelReviewer) {
+            $employee = app(\App\Services\AssessmentRoundSnapshotService::class)->userForRound(
+                \App\Models\User::findOrFail($record->user_id), (int) $record->assessment_round_id,
+            );
+            $employee->setAttribute('assessment_round_id', (int) $record->assessment_round_id);
+            abort_unless(app(\App\Services\DirectorAssessmentAccess::class)->isFinalReviewer($viewer, $employee), 403);
+        }
+
         $isAssessmentReviewer = $this->reviewerChainResolver->stepForReviewer(
             (object) ['user_id' => (int) $record->user_id, 'assessment_round_id' => (int) $record->assessment_round_id],
             (int) $viewer->id,
         ) !== null;
-        abort_unless($isOwner || $isAssessmentReviewer || $viewer->hasRole(['hr', 'admin', 'dean']), 403);
+        abort_unless($isOwner || $isAssessmentReviewer || $isParallelReviewer || $viewer->hasRole(['hr', 'admin', 'dean']), 403);
         abort_unless($record->storage_path && Storage::disk('local')->exists($record->storage_path), 404);
 
         return response()->download(
@@ -221,10 +240,21 @@ class AssessmentEvidenceController extends Controller
         );
     }
 
+    private function lockLifecycleAssessment(Request $request, int $competencyId): void
+    {
+        $lifecycle = app(\App\Services\CompetencyLifecycleService::class);
+        if ($lifecycle->enabled()) {
+            $lifecycle->lockCompetencies([$competencyId]);
+            // Re-read after the shared lock: retirement may have committed since validation.
+            $this->editableAssessment($request, $competencyId);
+        }
+    }
+
     private function editableAssessment(Request $request, int $competencyId): Assessment
     {
         $round = $this->assessmentRoundWindow->activeRound();
-        if (! $this->assessmentMethods->isFacultyCompetency((int) $round->id, $competencyId)) {
+        $parallelEvidence = in_array($competencyId, app(\App\Services\DirectorParallelAssessmentService::class)->evidenceRequestsFor($request->user(), (int) $round->id), true);
+        if (! $this->assessmentMethods->isFacultyCompetency((int) $round->id, $competencyId) && ! $parallelEvidence) {
             throw ValidationException::withMessages(['evidence' => 'รอบประเมินนี้ไม่ได้ใช้การแนบหลักฐานระดับ 5']);
         }
 
@@ -237,6 +267,9 @@ class AssessmentEvidenceController extends Controller
         }
 
         $status = $this->assessmentStatus($assessment, $competencyId);
+        if (in_array($status, ['draft', 'revision_required'], true)) {
+            app(\App\Services\CompetencyLifecycleService::class)->assertSelfAssessmentAllowed($competencyId, (int) $round->id);
+        }
         if (! in_array($status, ['draft', 'revision_required', 'evidence_required'], true)) {
             throw ValidationException::withMessages([
                 'evidence' => 'ผลการประเมินนี้ถูกส่งแล้ว ไม่สามารถแก้ไขหลักฐานได้จนกว่าจะถูกส่งกลับมาแก้ไข',

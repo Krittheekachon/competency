@@ -2,6 +2,7 @@
 import { Head, router, usePage } from '@inertiajs/vue3';
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import SidebarBrand from '../../Components/SidebarBrand.vue';
+import DirectorParallelNavigation from '../../Components/DirectorParallelNavigation.vue';
 import MobileSidebarClose from '../../Components/MobileSidebarClose.vue';
 import PageTitleBlock from '../../Components/PageTitleBlock.vue';
 import EmployeeAssess from '../Employee/EmployeeAssess.vue';
@@ -11,7 +12,10 @@ import EmployeeIDPDetail from '../Employee/EmployeeIDPDetail.vue';
 import EmployeeProgress from '../Employee/EmployeeProgress.vue';
 import FacultyOverview from '../Analytics/FacultyOverview.vue';
 import HrAssessmentRounds from './HrAssessmentRounds.vue';
+import CompetencyStatusModal from '../../Components/CompetencyStatusModal.vue';
+import CompetencyStatusBadge from '../../Components/CompetencyStatusBadge.vue';
 import HeadDashboard from '../Head/Dashboard.vue';
+import { WORKLINE_SCOPE, positionScopes, scopedPosition, worklineKind, worklinePositionTitles } from './positionScopes';
 
 const props = defineProps({
     currentUser: {
@@ -108,7 +112,7 @@ const page = usePage();
 const logout = () => router.post(route('logout'));
 
 const isSidebarOpen = ref(true);
-const activePage = ref('emp-assess');
+const activePage = ref(typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('page') === 'hr-assessment-review' ? 'hr-assessment-review' : 'emp-assess');
 const activeModal = ref('');
 const selectedWorkline = ref('');
 const selectedOrgScope = ref('');
@@ -276,38 +280,10 @@ const isSelfAssessmentBlocked = computed(() => selfAssessmentBlockReasons.value.
 const updateUsers = () => {};
 const worklineOptions = computed(() => props.worklines || []);
 
-const isSupportWorkline = computed(() => selectedWorkline.value === 'สายสนับสนุน');
+const isSupportWorkline = computed(() => worklineKind(selectedWorkline.value) === 'สนับสนุน');
 const isManagementWorkline = computed(() => ['บริหาร', 'สายบริหาร', 'สายงานบริหาร'].includes(String(selectedWorkline.value || '').replace(/\s+/g, '')));
-const uniqueSortedPositions = (positions) => Array.from(new Set((positions || []).filter(Boolean)))
-    .sort((left, right) => left.localeCompare(right, 'th'));
-const supportGlobalPositions = computed(() => uniqueSortedPositions(
-    Object.values(props.supportPositionGroups || {}).flat(),
-));
-const supportUnitScopes = computed(() => Object.entries(props.supportOrg || {}).flatMap(([division, works]) =>
-    (works || []).flatMap((work) => (work.units || []).map((unit) => ({
-        key: unit.key || [division, work.work, unit.name].join('|||'),
-        unitId: unit.id || null,
-        label: unit.name,
-        jobFamilyName: work.work,
-        positions: uniqueSortedPositions([
-            ...supportGlobalPositions.value,
-            ...(unit.positions || []),
-        ]),
-    }))),
-));
-// Workline-level positions (dean, deputy dean, assistant dean) belong to no department, so they get their own scope.
-const WORKLINE_SCOPE = '__workline_positions__';
-const worklineTitles = computed(() => (props.positionTitles || [])
-    .filter((title) => title.isWorklinePosition && title.worklineName === selectedWorkline.value));
-const organizationScopes = computed(() => {
-    if (isSupportWorkline.value) return supportUnitScopes.value;
-
-    const departments = props.jobFamiliesByWorkline?.[selectedWorkline.value] || {};
-    const scopes = Object.keys(departments).map((name) => ({ key: name, label: name, positions: departments[name] || [] }));
-    return isManagementWorkline.value && worklineTitles.value.length
-        ? [{ key: WORKLINE_SCOPE, label: 'ระดับสายงาน (ไม่สังกัดภาควิชา/หน่วยงาน)', positions: worklineTitles.value.map((title) => title.name) }, ...scopes]
-        : scopes;
-});
+const worklineTitles = computed(() => worklinePositionTitles(props.positionTitles, selectedWorkline.value));
+const organizationScopes = computed(() => positionScopes(props, selectedWorkline.value));
 const selectedScope = computed(() => organizationScopes.value.find((scope) => scope.key === selectedOrgScope.value) || null);
 
 const levelsForSelectedWorkline = computed(() => {
@@ -318,31 +294,11 @@ const positionOptions = computed(() => {
     return selectedScope.value?.positions || [];
 });
 const needsPositionBeforeMapping = computed(() => Boolean(selectedOrgScope.value && !positionOptions.value.length));
-const selectedSupportGlobalPositions = computed(() => (
-    isSupportWorkline.value
-        ? supportGlobalPositions.value
-        : []
-));
-
-const visiblePositionIds = computed(() => new Set(
-    (props.positionLookup || [])
-        .filter((position) => {
-            if (!worklineOptions.value.includes(position.worklineName)) return false;
-
-            if (position.worklineName === 'สายสนับสนุน') {
-                const matchingScopes = position.supportUnitKey
-                    ? supportUnitScopes.value.filter((scope) => scope.key === position.supportUnitKey)
-                    : supportUnitScopes.value;
-
-                return matchingScopes.some((scope) => scope.positions.includes(position.name));
-            }
-
-            const positions = props.jobFamiliesByWorkline?.[position.worklineName]?.[position.jobFamilyName] || [];
-            return positions.includes(position.name);
-        })
-        .map((position) => Number(position.id))
-        .filter((id) => id > 0),
-));
+const visiblePositionIds = computed(() => new Set(worklineOptions.value.flatMap((worklineName) =>
+    positionScopes(props, worklineName).flatMap((scope) => scope.positions
+        .map((name) => Number(scopedPosition(props.positionLookup, worklineName, scope, name)?.id || 0))
+        .filter((id) => id > 0)),
+)));
 const selectedConfigRound = computed(() => (props.assessmentRounds || [])
     .find((round) => Number(round.id) === Number(selectedConfigRoundId.value)) || null);
 const importSourceRounds = computed(() => (props.assessmentRounds || [])
@@ -357,24 +313,9 @@ const configuredPositionCount = computed(() => Object.entries(positionCompetenci
 const unconfiguredPositionCount = computed(() => Math.max(allPositionCount.value - configuredPositionCount.value, 0));
 const positionLabel = computed(() => selectedPosition.value || 'ยังไม่มีข้อมูลตำแหน่ง/ระดับตำแหน่ง');
 const organizationScopeLabel = computed(() => selectedScope.value?.label || (isSupportWorkline.value ? 'ยังไม่มีข้อมูลหน่วย' : 'ยังไม่มีข้อมูลภาควิชา/หน่วยงาน'));
-const currentPosition = computed(() => {
-    const candidates = (props.positionLookup || []).filter((position) => (
-        position.worklineName === selectedWorkline.value && position.name === selectedPosition.value
-    ));
-
-    if (!isSupportWorkline.value) {
-        return candidates.find((position) => position.jobFamilyName === selectedOrgScope.value) || null;
-    }
-
-    const globalPosition = candidates.find((position) => (
-        !position.supportUnitKey && selectedSupportGlobalPositions.value.includes(position.name)
-    ));
-    const unitPosition = candidates.find((position) => position.supportUnitKey === selectedOrgScope.value);
-
-    return selectedSupportGlobalPositions.value.includes(selectedPosition.value)
-        ? (globalPosition || unitPosition || null)
-        : (unitPosition || globalPosition || null);
-});
+const currentPosition = computed(() => scopedPosition(
+    props.positionLookup, selectedWorkline.value, selectedScope.value, selectedPosition.value,
+));
 const currentPositionId = computed(() => currentPosition.value?.id || null);
 // What the competency set is bound to: a position, or (workline-level positions) the title itself.
 const currentWorklineTitle = computed(() => (selectedOrgScope.value === WORKLINE_SCOPE
@@ -398,7 +339,12 @@ const fitsSelectedRound = (item) => {
     return method === selectedRoundMethod.value
         || (selectedRoundMethod.value === 'faculty' && method === 'standard' && String(item.t || '').toUpperCase() === 'MC');
 };
-const roundCompetencyItems = computed(() => competencyItems.value.filter(fitsSelectedRound));
+const lifecycleSettings = computed(() => page.props.competencyLifecycle);
+const lifecycleTarget = ref(null);
+const retiredIdsForSelectedRound = computed(() => lifecycleSettings.value?.retiredIdsByRound?.[selectedConfigRoundId.value] || []);
+const retiredCompetencies = computed(() => competencyItems.value.filter(item => retiredIdsForSelectedRound.value.includes(Number(item.id))));
+const reloadLifecycle = () => router.reload({ only: ['competencies', 'competencyLifecycle'] });
+const roundCompetencyItems = computed(() => competencyItems.value.filter(item => fitsSelectedRound(item) && !retiredIdsForSelectedRound.value.includes(Number(item.id))));
 const competencyTypes = computed(() => {
     return [...new Set(['CC', 'MC', 'FC', ...roundCompetencyItems.value.map((item) => competencyCategory(item.t)).filter(Boolean)])];
 });
@@ -422,10 +368,10 @@ const assignedCoreCompetencyCount = computed(() => assignedCompetencies.value.fi
 const assignedFcCompetencyCount = computed(() => assignedCompetencies.value.filter((item) => String(item.t || '').startsWith('FC')).length);
 const assignedManagerialCompetencyCount = computed(() => assignedCompetencies.value.filter((item) => item.t === 'MC').length);
 const requiredFcCount = ref(0);
-const savedRequiredFcCount = computed(() => Number(positionFcRulesForRound.value?.[currentPositionId.value] || 0));
+const savedRequiredFcCount = computed(() => Number(positionFcRulesForRound.value?.[currentTarget.value?.key] || 0));
 const normalizedRequiredFcCount = computed(() => Number(requiredFcCount.value || 0));
 const fcSelectionRuleError = computed(() => {
-    if (!selectedConfigRoundId.value || !currentPositionId.value) return '';
+    if (!selectedConfigRoundId.value || !currentTarget.value) return '';
     if (assignedFcCompetencyCount.value === 0) return 'ยังไม่มี FC ในชุดสมรรถนะ กรุณาเพิ่ม FC จากพจนานุกรมก่อน';
     if (normalizedRequiredFcCount.value < 0) return 'จำนวน FC ต้องไม่น้อยกว่า 0';
     if (normalizedRequiredFcCount.value > assignedFcCompetencyCount.value) {
@@ -444,7 +390,7 @@ const showDefaultFc = ref(false);
 const effectiveFcCount = computed(() => savedUnitRequiredFcCount.value ?? savedRequiredFcCount.value);
 const defaultFcDirty = computed(() => Number(requiredFcCount.value) !== savedRequiredFcCount.value);
 const unitFcDirty = computed(() => Number(unitRequiredFcCount.value) !== (savedUnitRequiredFcCount.value ?? savedRequiredFcCount.value));
-const defaultFcAffectedUnitCount = computed(() => isSupportWorkline.value ? supportUnitScopes.value.filter((scope) =>
+const defaultFcAffectedUnitCount = computed(() => isSupportWorkline.value ? organizationScopes.value.filter((scope) =>
     scope.positions.includes(selectedPosition.value)
     && props.positionFcUnitRules?.[selectedConfigRoundId.value]?.[currentPositionId.value]?.[scope.unitId] == null,
 ).length : null);
@@ -464,7 +410,7 @@ const unitFcRuleDisabled = computed(() => (
 ));
 const fcSelectionRuleDisabled = computed(() => (
     isSavingFcRule.value || !defaultFcDirty.value || !selectedConfigRoundId.value
-    || !currentPositionId.value
+    || !currentTarget.value
     || assignedFcCompetencyCount.value === 0
     || Boolean(fcSelectionRuleError.value)
 ));
@@ -539,7 +485,7 @@ watch(positionOptions, (next) => {
     if (!next.includes(selectedPosition.value)) selectedPosition.value = filterResetHint.value ? '' : next[0] || '';
 }, { immediate: true });
 
-watch([currentPositionId, savedRequiredFcCount], () => {
+watch([() => currentTarget.value?.key, savedRequiredFcCount], () => {
     requiredFcCount.value = savedRequiredFcCount.value;
 }, { immediate: true });
 watch([currentPositionId, selectedUnitId, savedUnitRequiredFcCount, savedRequiredFcCount], () => {
@@ -719,7 +665,7 @@ const saveFcSelectionRule = () => {
     isSavingFcRule.value = true;
 
     router.put(route('hr.position-fc-selection-rules.update'), {
-        position_id: currentPositionId.value,
+        ...currentTarget.value.payload,
         assessment_round_id: selectedConfigRoundId.value,
         required_fc_count: normalizedRequiredFcCount.value,
     }, {
@@ -833,6 +779,7 @@ const formatWeight = (weight) => {
             </button>
 
             <nav class="sb-nav">
+                <DirectorParallelNavigation />
                 <div v-for="section in sections" :key="section.title">
                     <div class="nav-sec">{{ section.title }}</div>
                     <button
@@ -985,7 +932,7 @@ const formatWeight = (weight) => {
                         </div>
                         <div class="position-picker">
                             <div class="fg mb0">
-                                <label class="lbl filter-step-label">{{ isSupportWorkline ? 'หน่วย' : 'ภาควิชา/หน่วยงาน' }}</label>
+                                <label class="lbl filter-step-label">{{ isSupportWorkline ? 'หน่วยงาน' : isManagementWorkline ? 'ขอบเขตตำแหน่ง' : 'ภาควิชา/หน่วยงาน' }}</label>
                                 <select v-model="selectedOrgScope" class="sel" @change="changeOrganizationScope">
                                     <option value="">{{ organizationScopes.length ? 'เลือกหน่วย/ภาควิชา' : 'ยังไม่มีข้อมูลหน่วย/ภาควิชา' }}</option>
                                     <option v-for="scope in organizationScopes" :key="scope.key" :value="scope.key">
@@ -1033,19 +980,19 @@ const formatWeight = (weight) => {
                                     <h3>กำหนดจำนวน FC ที่ต้องเลือก <small>(จาก FC {{ assignedFcCompetencyCount }} ข้อ)</small></h3>
                                     <span v-if="currentPositionId" class="fc-effective">ผลที่ใช้จริง: {{ effectiveFcCount }} ข้อ · {{ hasUnitFcRule ? 'ค่าหน่วยงาน' : 'ค่าตำแหน่ง' }}</span>
                                 </div>
-                                <label class="unit-fc-toggle fc-header-toggle">
+                                <label v-if="selectedUnitId" class="unit-fc-toggle fc-header-toggle">
                                     <input type="checkbox" role="switch" v-model="showDefaultFc" aria-controls="position-fc-settings"  />
                                     <span class="unit-fc-toggle-track" aria-hidden="true"></span>
                                     <span>แสดงค่าเริ่มต้นของตำแหน่ง</span>
                                 </label>
                             </header>
-                            <div class="fc-display-stage" :class="{ 'has-secondary': showDefaultFc }">
-                                <div class="fc-primary" :class="{ 'is-disabled': showDefaultFc }" :inert="showDefaultFc" :aria-disabled="showDefaultFc"><fieldset id="unit-fc-settings" class="fc-display-card" :disabled="showDefaultFc">
+                            <div class="fc-display-stage" :class="{ 'has-secondary': showDefaultFc || !selectedUnitId }">
+                                <div v-if="selectedUnitId" class="fc-primary" :class="{ 'is-disabled': showDefaultFc }" :inert="showDefaultFc" :aria-disabled="showDefaultFc"><fieldset id="unit-fc-settings" class="fc-display-card" :disabled="showDefaultFc">
                                     <div class="fc-card-label">
                                         <h4><label for="unit-fc-count">ค่าเฉพาะหน่วย</label></h4><span class="fc-result-badge">ผลที่ใช้จริง: {{ effectiveFcCount }} ข้อ</span>
                                         <span class="fc-info-icon" tabindex="0" :title="`ใช้กับ ${selectedScope?.label || 'หน่วยนี้'} เท่านั้น หากยังไม่มีค่า จะใช้ค่าเริ่มต้นของตำแหน่ง สวิตช์ด้านบนใช้แสดงค่าเริ่มต้นเท่านั้น`" :aria-label="`ใช้กับ ${selectedScope?.label || 'หน่วยนี้'} เท่านั้น`">ⓘ</span>
 
-\n                            </div>
+                            </div>
                                     <div class="fc-inline-row">
                                         <input id="unit-fc-count" v-model.number="unitRequiredFcCount" class="inp fc-rule-input" type="number" min="0" :max="assignedFcCompetencyCount" :disabled="!selectedUnitId || !currentPositionId || !selectedConfigRoundId || assignedFcCompetencyCount === 0" title="จำนวน FC เฉพาะหน่วย ตั้งเป็น 0 หากไม่ต้องเลือก FC ก่อนประเมิน" />
                                         <button class="btn btn-p btn-sm" type="button" :disabled="unitFcRuleDisabled" @click="saveUnitFcRule">บันทึกค่าหน่วยงาน</button>
@@ -1053,14 +1000,14 @@ const formatWeight = (weight) => {
                                     </div>
                                     <div v-if="unitFcRuleError" class="position-card-sub fc-rule-message is-warning">{{ unitFcRuleError }}</div>
                                 </fieldset></div>
-<div class="fc-secondary" :aria-hidden="!showDefaultFc" :inert="!showDefaultFc"><section id="position-fc-settings" class="fc-display-card">
+<div class="fc-secondary" :aria-hidden="!showDefaultFc && !!selectedUnitId" :inert="!showDefaultFc && !!selectedUnitId"><section id="position-fc-settings" class="fc-display-card">
                                     <div class="fc-card-label">
                                         <h4><label for="position-fc-count">ค่าเริ่มต้นของตำแหน่ง</label></h4>
                                         <span class="fc-info-icon" tabindex="0" :title="defaultFcAffectedUnitCount !== null ? `มีผลกับ ${defaultFcAffectedUnitCount} หน่วยที่ยังไม่ตั้งค่าเฉพาะ` : 'ใช้กับสังกัดที่ไม่มีค่าเฉพาะหน่วย'" :aria-label="defaultFcAffectedUnitCount !== null ? `มีผลกับ ${defaultFcAffectedUnitCount} หน่วยที่ยังไม่ตั้งค่าเฉพาะ` : 'ใช้กับสังกัดที่ไม่มีค่าเฉพาะหน่วย'">ⓘ</span>
 
                                     </div>
                                     <div class="fc-inline-row">
-                                        <input id="position-fc-count" v-model.number="requiredFcCount" class="inp fc-rule-input" type="number" min="0" :max="assignedFcCompetencyCount" :disabled="!selectedConfigRoundId || !currentPositionId || assignedFcCompetencyCount === 0" title="จำนวน FC ที่ต้องเลือกก่อนประเมิน ตั้งเป็น 0 หากไม่ต้องเลือก FC ก่อนประเมิน" />
+                                        <input id="position-fc-count" v-model.number="requiredFcCount" class="inp fc-rule-input" type="number" min="0" :max="assignedFcCompetencyCount" :disabled="!selectedConfigRoundId || !currentTarget || assignedFcCompetencyCount === 0" title="จำนวน FC ที่ต้องเลือกก่อนประเมิน ตั้งเป็น 0 หากไม่ต้องเลือก FC ก่อนประเมิน" />
                                         <button class="btn btn-p btn-sm" type="button" :disabled="fcSelectionRuleDisabled" @click="saveFcSelectionRule">บันทึกค่าตำแหน่ง</button>
                                     </div>
                                     <div v-if="fcSelectionRuleError" class="position-card-sub fc-rule-message is-warning">{{ fcSelectionRuleError }}</div>
@@ -1129,6 +1076,16 @@ const formatWeight = (weight) => {
                         </section>
 
                         <aside class="position-panel dictionary">
+                            <CompetencyStatusModal v-if="lifecycleTarget && lifecycleSettings?.enabled"
+                                :competency="lifecycleTarget" :settings="lifecycleSettings" action="reactivate"
+                                @close="lifecycleTarget = null" @changed="reloadLifecycle" />
+                            <section v-if="lifecycleSettings?.enabled && retiredCompetencies.length" class="card" style="padding: 12px; margin-bottom: 12px">
+                                <h3>สมรรถนะที่เลิกใช้ในรอบที่เลือก</h3>
+                                <div v-for="item in retiredCompetencies" :key="item.id" class="dictionary-row">
+                                    <span>{{ item.n }} <CompetencyStatusBadge status="retired" /></span>
+                                    <button class="btn btn-s" type="button" @click="lifecycleTarget = item">เปิดใช้อีกครั้ง</button>
+                                </div>
+                            </section>
                             <div class="position-panel-head">
                                 <div>
                                     <div class="ct">พจนานุกรมสมรรถนะ</div>

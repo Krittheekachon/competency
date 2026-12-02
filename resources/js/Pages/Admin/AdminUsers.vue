@@ -117,6 +117,7 @@
         <option v-for="role in roleOptions" :key="role" :value="role">
           {{ role }}
         </option>
+        <option v-if="users.some(user => user.r === 'director')" value="ผู้อำนวยการ">ผู้อำนวยการ</option>
       </select>
 
       <select v-model="statusFilter" class="sel status-select">
@@ -558,6 +559,8 @@ const roleBadge = (role?: string): RoleBadge => {
       return { label: 'ผู้ดูแลระบบ', className: 'bp' };
     case 'hr':
       return { label: 'งานทรัพยากรบุคคล', className: 'bb' };
+    case 'director':
+      return { label: 'ผู้อำนวยการ', className: '', style: { background: '#fff7ed', color: '#9A3412' } };
     case 'manager':
     case 'dean':
       return {

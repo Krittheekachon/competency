@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watchEffect } from 'vue';
 import { Head, router, usePage, useRemember } from '@inertiajs/vue3';
 import SidebarBrand from '../../Components/SidebarBrand.vue';
+import DirectorParallelNavigation from '../../Components/DirectorParallelNavigation.vue';
 import PageTitleBlock from '../../Components/PageTitleBlock.vue';
 import {
     NAV_CONFIG,
@@ -12,6 +13,8 @@ import AdminDict from './AdminDict.vue';
 import ReviewerPresetFields from './ReviewerPresetFields.vue';
 import UserMultiPicker from '../../Components/UserMultiPicker.vue';
 import AdminReviewerChains from './AdminReviewerChains.vue';
+import DirectorParallelSettings from '../../Components/DirectorParallelSettings.vue';
+import DirectorParallelIdpSettings from '../../Components/DirectorParallelIdpSettings.vue';
 import AdminIdpTools from './AdminIdpTools.vue';
 import AdminOrgStructure from './AdminOrgStructure.vue';
 import AdminUsers from './AdminUsers.vue';
@@ -239,7 +242,7 @@ const levelOptionsFromDatabase = computed(() => {
 const isAcademicWorkline = computed(() => selectedWorklineKind.value === 'วิชาการ');
 const isSupportWorkline = computed(() => selectedWorklineKind.value === 'สนับสนุน');
 const isAdminWorkline = computed(() => selectedWorklineKind.value === 'บริหาร');
-const isManagementExecutive = computed(() => isAdminWorkline.value && ['dean', 'deputy_dean', 'assistant_dean'].includes(userForm.value.r));
+const isManagementExecutive = computed(() => userForm.value.r === 'director' || (isAdminWorkline.value && ['dean', 'deputy_dean', 'assistant_dean'].includes(userForm.value.r)));
 const managementPositionTitles = computed(() => {
     const workline = (page.props.organizationWorklines || []).find(item => item.name === userForm.value.w);
     return positionTitles.value.filter(item => workline && Number(item.worklineId) === Number(workline.id));
@@ -1466,7 +1469,7 @@ const resetUserForm = (data = null) => {
     const supportWorkline = normalizeWorklineName(data?.w || '') === 'สนับสนุน';
     const [firstName = '', ...lastNameParts] = (data?.n || '').split(' ');
     const initialRole = normalizeUserRoleKey(data?.r || 'employee');
-    const initialWorkline = data?.w || (initialRole === 'dean' ? worklines.value.find(item => normalizeWorklineName(item) === 'บริหาร') || '' : worklines.value[0] || '');
+    const initialWorkline = data?.w || (['dean', 'director'].includes(initialRole) ? worklines.value.find(item => normalizeWorklineName(item) === 'บริหาร') || '' : worklines.value[0] || '');
     const initialIsSupportWorkline = normalizeWorklineName(initialWorkline) === 'สนับสนุน';
     const rawSupportDept = initialIsSupportWorkline ? org.dept : '';
     const initialSupportDeptIsValid = !rawSupportDept
@@ -1689,8 +1692,8 @@ const saveUser = () => {
         ))
     );
     const selectedOptionalPosition = !requiresPositionFields.value && canPickPosition.value && Boolean(form.p);
-    const missingPosition = requiresPositionFields.value && (!form.l || (canPickPosition.value && !form.p));
-    const incompleteOptionalPosition = !isManagementExecutive.value && selectedOptionalPosition && !form.l;
+    const missingPosition = requiresPositionFields.value && ((!isAdminWorkline.value && !form.l) || (canPickPosition.value && !form.p));
+    const incompleteOptionalPosition = !isAdminWorkline.value && !isManagementExecutive.value && selectedOptionalPosition && !form.l;
     if (!preserveExistingStructure && isManagementExecutive.value && !optionIncludes(positionOptions.value, form.p)) {
         alert('กรุณาเลือกตำแหน่งจากทะเบียนของสายบริหาร');
         return;
@@ -1714,7 +1717,7 @@ const saveUser = () => {
         return;
     }
 
-    if (!preserveExistingStructure && (requiresPositionFields.value || form.l) && !optionIncludes(levelOptions.value, form.l)) {
+    if (!preserveExistingStructure && ((requiresPositionFields.value && !isAdminWorkline.value) || form.l) && !optionIncludes(levelOptions.value, form.l)) {
         alert('กรุณาให้ Admin เพิ่มระดับตำแหน่งในสายงานนี้ก่อนบันทึกผู้ใช้');
         return;
     }
@@ -1753,7 +1756,7 @@ const saveUser = () => {
         idp_reviewer_template_id: selectedEvaluatorId(form.idp_reviewer_template_id) || null,
         reviewer_ids: selectedReviewerIds.value,
         reviewer_scoring: Object.fromEntries(
-            selectedReviewerIds.value.map((id) => [id, form.reviewer_scoring?.[id] || []]),
+            selectedReviewerIds.value.map((id) => [id, form.r === 'director' ? ['CC', 'FC', 'MC'] : form.reviewer_scoring?.[id] || []]),
         ),
         idp_reviewer_ids: effectiveIdpReviewerIds.value,
         act: Boolean(form.act),
@@ -1840,6 +1843,7 @@ const logout = () => router.post(route('logout'));
             </button>
 
             <div class="sb-nav">
+                <DirectorParallelNavigation />
                 <div v-for="(section, sectionIndex) in currentNavConfig" :key="sectionIndex">
                     <div class="nav-sec">{{ section.sec }}</div>
                     <div
@@ -2208,7 +2212,7 @@ const logout = () => router.post(route('logout'));
                         </div>
                     </div>
 
-                    <div v-if="isManagementExecutive" class="fg">
+                    <div v-if="isManagementExecutive && userForm.r !== 'director'" class="fg">
                         <label class="lbl">สังกัดภาควิชา</label>
                         <select v-model="userForm.job" class="sel modal-input" aria-label="สังกัดภาควิชา" @change="organizationDirty = true">
                             <option value="">— ไม่สังกัดภาควิชา —</option>
@@ -2265,7 +2269,7 @@ const logout = () => router.post(route('logout'));
                         </div>
                     </div>
                     <div class="fg">
-                        <label class="lbl" :class="{ req: requiresPositionFields }">ระดับตำแหน่ง</label>
+                        <label class="lbl" :class="{ req: requiresPositionFields && !isAdminWorkline }">ระดับตำแหน่ง</label>
                         <select v-model="userForm.l" class="sel modal-input" :disabled="!levelOptions.length && !legacyLevelOption" @change="organizationDirty = true">
                             <option v-if="levelOptions.length" value="">— เลือกระดับตำแหน่ง —</option>
                             <option v-else value="">ยังไม่มีระดับตำแหน่งในสายงานหรือกลุ่มงาน</option>
@@ -2276,6 +2280,7 @@ const logout = () => router.post(route('logout'));
                                 {{ level }}
                             </option>
                         </select>
+                        <div v-if="isAdminWorkline" class="modal-help">สายบริหารเว้นระดับตำแหน่งได้ แต่ต้องระบุก่อนประเมินในรอบที่ใช้เกณฑ์ตามระดับตำแหน่ง</div>
                         <div v-if="legacyLevelOption" class="modal-help warning">
                             ระดับตำแหน่งนี้ไม่มีในโครงสร้างปัจจุบัน หากเปลี่ยนสังกัดกรุณาเลือกใหม่
                         </div>
@@ -2322,17 +2327,22 @@ const logout = () => router.post(route('logout'));
                 </div>
 
                 <div v-if="showReviewerModal" class="reviewer-modal-backdrop" @click.self="closeReviewerModal">
-                    <div class="reviewer-modal" role="dialog" aria-modal="true" aria-labelledby="reviewer-modal-title" @click="closeReviewerDropdown">
+                    <div class="reviewer-modal" :class="{ 'director-reviewer-modal': userForm.r === 'director' }" role="dialog" aria-modal="true" aria-labelledby="reviewer-modal-title" @click="closeReviewerDropdown">
                         <div class="reviewer-modal-head">
                             <div>
                                 <h3 id="reviewer-modal-title">จัดการลำดับการประเมิน</h3>
-                                <p>เพิ่มหรือลดผู้ประเมินได้อิสระ ระบบจะส่งงานตามลำดับที่กำหนด</p>
+                                <p>{{ userForm.r === 'director' ? 'เลือกผู้ประเมินร่วมที่ประเมินพร้อมกัน และผู้อนุมัติผลลำดับสุดท้าย' : 'เพิ่มหรือลดผู้ประเมินได้อิสระ ระบบจะส่งงานตามลำดับที่กำหนด' }}</p>
                             </div>
                             <button class="modal-close-btn" type="button" aria-label="ปิดหน้าต่าง" @click="closeReviewerModal">
                                 ×
                             </button>
                         </div>
 
+                        <div v-if="userForm.r === 'director'" class="director-reviewer-body">
+                            <DirectorParallelSettings v-if="userForm.db_id && users.some(user => Number(user.db_id) === Number(userForm.db_id) && user.r === 'director')" :director-user-id="userForm.db_id" />
+                            <p v-else class="modal-help warning">กรุณาบันทึกผู้ใช้พร้อม Role ผู้อำนวยการก่อน แล้วเปิดหน้าต่างนี้อีกครั้งเพื่อตั้งค่ารายรอบ</p>
+                        </div>
+                        <template v-else>
                         <div ref="reviewerStepListRef" class="reviewer-step-list">
                             <div class="fg reviewer-modal-preset">
                                 <label class="lbl">เลือกลำดับผู้ประเมิน</label>
@@ -2370,7 +2380,8 @@ const logout = () => router.post(route('logout'));
                                         @input="updateReviewerSearch(index, $event.target.value)"
                                         @keydown.escape="clearReviewerSearch"
                                     />
-                                    <div v-if="reviewerId" class="reviewer-scoring-row">
+                                    <p v-if="reviewerId && userForm.r === 'director'" class="modal-help">ผู้ประเมินทุกคนตรวจทุกหัวข้อ CC / MC / FC เหมือนกัน โดยบันทึกคะแนนแยกกัน</p>
+                                    <div v-else-if="reviewerId" class="reviewer-scoring-row">
                                         <span class="reviewer-scoring-label">ให้คะแนนแทนพนักงานได้ในหัวข้อ</span>
                                         <label v-for="option in scoringTypeOptions" :key="option.key" class="reviewer-scoring-check">
                                             <input
@@ -2417,11 +2428,12 @@ const logout = () => router.post(route('logout'));
                                 เสร็จสิ้น
                             </button>
                         </div>
+                        </template>
                     </div>
                 </div>
 
                 <div v-if="showIdpReviewerModal" class="reviewer-modal-backdrop" @click.self="closeIdpReviewerModal">
-                    <div class="reviewer-modal" role="dialog" aria-modal="true" aria-labelledby="idp-reviewer-modal-title">
+                    <div class="reviewer-modal" :class="{ 'director-reviewer-modal': userForm.r === 'director' }" role="dialog" aria-modal="true" aria-labelledby="idp-reviewer-modal-title">
                         <div class="reviewer-modal-head">
                             <div>
                                 <h3 id="idp-reviewer-modal-title">จัดการลำดับการทำ IDP</h3>
@@ -2432,6 +2444,11 @@ const logout = () => router.post(route('logout'));
                             </button>
                         </div>
 
+                        <div v-if="userForm.r === 'director'" class="director-reviewer-body">
+                            <DirectorParallelIdpSettings v-if="userForm.db_id && users.some(user => Number(user.db_id) === Number(userForm.db_id) && user.r === 'director')" :director-user-id="userForm.db_id" />
+                            <p v-else class="modal-help warning">กรุณาบันทึกผู้ใช้พร้อม Role ผู้อำนวยการก่อน แล้วเปิดหน้าต่างนี้อีกครั้งเพื่อตั้งค่ารายรอบ</p>
+                        </div>
+                        <template v-else>
                         <div class="reviewer-step-list">
                             <div class="fg reviewer-modal-preset">
                                 <label class="lbl">เลือกลำดับผู้อนุมัติ IDP</label>
@@ -2490,6 +2507,7 @@ const logout = () => router.post(route('logout'));
                                 เสร็จสิ้น
                             </button>
                         </div>
+                        </template>
                     </div>
                 </div>
 
@@ -2806,6 +2824,9 @@ const logout = () => router.post(route('logout'));
 </template>
 
 <style scoped>
+.reviewer-modal.director-reviewer-modal { width:min(1180px, calc(100vw - 32px)); max-width:none; }
+.director-reviewer-body { padding:20px; overflow-y:auto; min-height:0; }
+@media(max-width:900px) { .director-reviewer-body { padding:12px; } }
 .admin-mobile-close { display: none; }
 @media (max-width: 900px) {
     .admin-mobile-close { display: block; position: absolute; top: 10px; right: 10px; z-index: 2; width: 36px; height: 36px; padding: 0; font-size: 24px; }

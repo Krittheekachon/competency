@@ -36,6 +36,9 @@ class CompetencyController extends Controller
 
         DB::transaction(function () use ($competency, $data): void {
             $competency = Competency::whereKey($competency->id)->lockForUpdate()->firstOrFail();
+            if (app(\App\Services\CompetencyLifecycleService::class)->hasEvents((int) $competency->id)) {
+                throw ValidationException::withMessages(['competency' => 'สมรรถนะนี้มีประวัติสถานะแล้ว ไม่สามารถเปลี่ยนรหัส ความหมาย หรือเกณฑ์เดิมได้']);
+            }
             $sameCriteria = $this->criteriaSignature($data['levels']) === $this->criteriaSignature($competency->levels()->with(['indicators' => fn ($q) => $q->orderBy('id')])->orderBy('level')->get()->toArray());
             $methodChanged = $data['assessment_method'] !== $competency->assessment_method;
             if ($this->criteriaInUse($competency) && (! $sameCriteria || $methodChanged || (int) $data['competency_type_id'] !== (int) $competency->competency_type_id)) {
@@ -53,6 +56,9 @@ class CompetencyController extends Controller
         try {
             DB::transaction(function () use ($competency): void {
                 $competency = Competency::whereKey($competency->id)->lockForUpdate()->firstOrFail();
+                if (app(\App\Services\CompetencyLifecycleService::class)->hasEvents((int) $competency->id)) {
+                    throw ValidationException::withMessages(['competency' => 'สมรรถนะนี้มีประวัติสถานะแล้ว ต้องเก็บข้อมูลไว้และไม่สามารถลบได้']);
+                }
                 if ($this->criteriaInUse($competency)) {
                     throw ValidationException::withMessages(['competency' => 'ไม่สามารถลบสมรรถนะที่ถูกใช้ในรอบการประเมินแล้ว ข้อมูลผลประเมินและเกณฑ์เดิมต้องถูกเก็บไว้']);
                 }

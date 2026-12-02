@@ -79,6 +79,66 @@ class WorklinePositionCompetencyTest extends TestCase
         $this->assertDatabaseCount('position_competencies', 0);
     }
 
+    public function test_a_placed_title_cannot_bypass_its_department_using_a_stale_workline_flag(): void
+    {
+        $roundId = $this->activeFacultyRound();
+        [$titleId, $worklineId] = $this->managementTitle(true);
+        $family = DB::table('job_families')->insertGetId(['workline_id' => $worklineId, 'name' => 'Department']);
+        $position = DB::table('positions')->insertGetId([
+            'job_family_id' => $family, 'position_title_id' => $titleId, 'name' => 'รองคณบดี',
+        ]);
+        $competency = $this->competency('CC-PLACED', 'faculty');
+        $hr = User::factory()->create(['role_id' => $this->roleId('hr')]);
+        $this->actingAs($hr)->post(route('hr.position-competencies.store'), [
+            'position_title_id' => $titleId, 'assessment_round_id' => $roundId, 'competency_ids' => [$competency],
+        ])->assertSessionHasErrors('position_title_id');
+        $this->assertDatabaseCount('position_competencies', 0);
+        $this->post(route('hr.position-competencies.store'), [
+            'position_id' => $position, 'assessment_round_id' => $roundId, 'competency_ids' => [$competency],
+        ])->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('position_competencies', ['position_id' => $position, 'competency_id' => $competency]);
+    }
+
+    public function test_hr_can_save_and_reload_fc_selection_count_for_a_title_without_a_position_row(): void
+    {
+        $round = $this->activeFacultyRound();
+        [$title] = $this->managementTitle(true);
+        $competency = $this->competency('FC-ROOT', 'faculty');
+        $type = DB::table('competency_types')->insertGetId(['code' => 'FC', 'full_name' => 'FC', 'description' => 'FC']);
+        DB::table('competencies')->where('id', $competency)->update(['competency_type_id' => $type]);
+        DB::table('position_competencies')->insert([
+            'assessment_round_id' => $round, 'position_title_id' => $title,
+            'position_id' => null, 'competency_id' => $competency,
+        ]);
+        $hr = User::factory()->create(['role_id' => $this->roleId('hr')]);
+        $payload = ['assessment_round_id' => $round, 'position_title_id' => $title, 'required_fc_count' => 1];
+        $this->actingAs($hr)->put(route('hr.position-fc-selection-rules.update'), $payload)->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('position_fc_selection_rules', [
+            'assessment_round_id' => $round, 'position_title_id' => $title,
+            'position_id' => null, 'required_fc_count' => 1,
+        ]);
+        $this->get('/dashboard')->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->where("positionFcSelectionRules.{$round}.title:{$title}", 1));
+        $this->assertSame(1, app(\App\Services\FcSelectionRuleResolver::class)->requiredCount($title, null, $round));
+        $payload['required_fc_count'] = 2;
+        $this->put(route('hr.position-fc-selection-rules.update'), $payload)->assertSessionHasErrors('required_fc_count');
+        $payload['required_fc_count'] = 0;
+        $this->put(route('hr.position-fc-selection-rules.update'), $payload)->assertSessionHasNoErrors();
+        $this->assertDatabaseCount('position_fc_selection_rules', 1);
+        $this->assertDatabaseHas('position_fc_selection_rules', ['position_title_id' => $title, 'required_fc_count' => 0]);
+    }
+
+    public function test_fc_rule_by_title_rejects_a_department_position(): void
+    {
+        $round = $this->activeFacultyRound();
+        [$title] = $this->managementTitle(false);
+        $hr = User::factory()->create(['role_id' => $this->roleId('hr')]);
+        $this->actingAs($hr)->put(route('hr.position-fc-selection-rules.update'), [
+            'assessment_round_id' => $round, 'position_title_id' => $title, 'required_fc_count' => 0,
+        ])->assertSessionHasErrors('position_title_id');
+        $this->assertDatabaseCount('position_fc_selection_rules', 0);
+    }
+
     /** @return array{0: int, 1: int} title id, workline id */
     private function managementTitle(bool $worklinePosition): array
     {

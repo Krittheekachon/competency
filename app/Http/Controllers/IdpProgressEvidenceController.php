@@ -22,11 +22,18 @@ class IdpProgressEvidenceController extends Controller
                 'idp_activity_update_evidences.original_name',
                 'idp_activity_update_evidences.mime_type',
                 'idp_activity_updates.status as update_status',
+                'idp_activity_updates.id as update_id',
+                'idp_activity_updates.submission_version',
+                'idps.assessment_round_id',
                 'idps.user_id'
             )
             ->firstOrFail();
 
         $isOwner = (int) $record->user_id === (int) $request->user()->id;
+        $parallel = app(\App\Services\DirectorParallelIdpService::class);
+        if ($parallel->configured($record)) {
+            abort_unless($isOwner || $parallel->canViewUpdate($request->user(), $record->update_id, $record->submission_version), 403);
+        }
         $isReviewer = DB::table('user_reviewer_steps')
             ->where('user_id', $record->user_id)
             ->where('reviewer_id', $request->user()->id)
@@ -36,7 +43,7 @@ class IdpProgressEvidenceController extends Controller
         $canViewFacultyAnalytics = in_array($viewerRole, ['hr', 'dean', 'manager'], true);
         $canViewSubmittedEvidence = $record->update_status === 'submitted'
             && ($isReviewer || $canViewFacultyAnalytics);
-        abort_unless($isOwner || $canViewSubmittedEvidence, 403);
+        abort_unless($isOwner || $canViewSubmittedEvidence || $parallel->canViewUpdate($request->user(), $record->update_id, $record->submission_version), 403);
         abort_unless($record->storage_path && Storage::disk('local')->exists($record->storage_path), 404);
 
         return response()->download(

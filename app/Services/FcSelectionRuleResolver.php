@@ -14,6 +14,19 @@ use Illuminate\Support\Facades\DB;
  */
 class FcSelectionRuleResolver
 {
+    public const HR_ASSIGNED = 'hr_assigned';
+    public const EMPLOYEE_CHOICE = 'employee_choice';
+
+    public function topicAssignmentLocked(int $roundId): bool
+    {
+        return DB::table('user_round_profiles')->where('assessment_round_id', $roundId)->exists()
+            || DB::table('fc_topic_selections')->where('assessment_round_id', $roundId)->exists()
+            || DB::table('competency_gaps')->join('assessments', 'assessments.id', '=', 'competency_gaps.assessment_id')
+                ->where('assessments.assessment_round_id', $roundId)->exists()
+            || DB::table('assessments')->where('assessment_round_id', $roundId)
+                ->whereNotNull('self_submitted_at')->exists();
+    }
+
     public function __construct(
         private PositionTitleResolver $positionTitles,
         private SupportUnitResolver $supportUnits,
@@ -37,6 +50,10 @@ class FcSelectionRuleResolver
     {
         if ($users->isEmpty() || $roundId <= 0) {
             return collect();
+        }
+
+        if (DB::table('assessment_rounds')->where('id', $roundId)->value('topic_assignment_mode') === self::HR_ASSIGNED) {
+            return $users->mapWithKeys(fn (object $user): array => [(int) $user->id => 0]);
         }
 
         // Global support positions carry no unit; the unit then comes from users.department.

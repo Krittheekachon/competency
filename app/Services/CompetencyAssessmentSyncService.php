@@ -19,7 +19,18 @@ class CompetencyAssessmentSyncService
     public function syncUser(User $user): void
     {
         $competencyIds = $this->competencyIdsForUser($user);
-        $this->syncUserAssessments($user->id, $competencyIds);
+        $lifecycle = app(CompetencyLifecycleService::class);
+        if ($lifecycle->enabled()) {
+            DB::transaction(function () use ($user, $competencyIds, $lifecycle): void {
+                $roundId = (int) $this->activeAssessmentRoundId();
+                $existingIds = DB::table('assessments')->where('user_id', $user->id)
+                    ->where('assessment_round_id', $roundId)->pluck('competency_id');
+                $lifecycle->lockCompetencies($existingIds->merge($competencyIds)->unique()->all());
+                $this->syncUserAssessments($user->id, $competencyIds->diff($lifecycle->retiredIds($roundId)));
+            });
+        } else {
+            $this->syncUserAssessments($user->id, $competencyIds);
+        }
     }
 
     public function syncAllActiveUsers(): void
@@ -60,7 +71,9 @@ class CompetencyAssessmentSyncService
             DB::table('assessments')->insertOrIgnore($attributes);
         }
 
+        $retiredIds = app(CompetencyLifecycleService::class)->retiredIds((int) $assessmentRoundId);
         DB::table('assessments')
+            ->whereNotIn('competency_id', $retiredIds)
             ->where('user_id', $userId)
             ->when($assessmentRoundId, fn ($query) => $query->where('assessment_round_id', $assessmentRoundId))
             ->when($competencyIds->isNotEmpty(), fn ($query) => $query->whereNotIn('competency_id', $competencyIds))
@@ -120,6 +133,7 @@ class CompetencyAssessmentSyncService
         }
 
         return $mappingQuery
+            ->whereNotIn('competency_id', app(CompetencyLifecycleService::class)->retiredIds($roundId))
             ->pluck('competency_id')
             ->unique()
             ->values();

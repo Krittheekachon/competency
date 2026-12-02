@@ -167,10 +167,11 @@ class UserController extends Controller
             ],
             'ph' => ['nullable', 'regex:/^0\d{2}-\d{3}-\d{4}$/'],
             'w' => [Rule::excludeIf($preserveExistingStructure), Rule::requiredIf(fn () => $request->input('r') !== 'dean'), 'nullable', 'string', 'max:120'],
-            'd' => [Rule::excludeIf($preserveExistingStructure), Rule::requiredIf(fn () => $this->normalizeRoleKey((string) $request->input('r')) !== 'dean' && ! $this->isManagementExecutive($request->input('r'), $request->input('w'))), 'nullable', 'string', 'max:255'],
+            'd' => [Rule::excludeIf($preserveExistingStructure), Rule::requiredIf(fn () => ! in_array($this->normalizeRoleKey((string) $request->input('r')), ['dean', 'director'], true) && ! $this->isManagementExecutive($request->input('r'), $request->input('w'))), 'nullable', 'string', 'max:255'],
             'position_title_id' => ['nullable', 'integer', 'exists:position_titles,id'],
             'p' => [Rule::excludeIf($preserveExistingStructure), Rule::requiredIf(fn () => $this->normalizeRoleKey((string) $request->input('r')) !== 'dean' && ($this->isManagementExecutive($request->input('r'), $request->input('w')) || ! $this->allowsMissingPositionFields($request))), 'nullable', 'string', 'max:120'],
-            'l' => [Rule::excludeIf($preserveExistingStructure), Rule::requiredIf(fn () => ! $this->allowsMissingPositionFields($request)), 'nullable', 'string', 'max:120'],
+            'l' => [Rule::excludeIf($preserveExistingStructure), Rule::requiredIf(fn () => ! $this->allowsMissingPositionFields($request)
+                && app(\App\Services\SsoWorklineNormalizer::class)->structureType($request->input('w')) !== 'management'), 'nullable', 'string', 'max:120'],
             'r' => ['required', Rule::in($roleKeys)],
             'preserve_existing_structure' => ['sometimes', 'boolean'],
             'reviewer_ids' => ['nullable', 'array'],
@@ -201,6 +202,10 @@ class UserController extends Controller
         } else {
             $data = $this->validatedStructureData($data);
         }
+        if ($data['r'] === 'director') {
+            $data['d'] = null;
+            $data['_position_id'] = null;
+        }
         $data['reviewer_ids'] = $this->normalizeReviewerIds($data, $user, 'reviewer_ids', 'reviewer_template_id', 'assessment');
         if ($data['reviewer_ids'] === [] && blank($data['reviewer_template_id'] ?? null)) {
             $organizationUser = $user ?: new User([
@@ -215,6 +220,9 @@ class UserController extends Controller
             );
             $data['reviewer_ids'] = $defaults['reviewerIds'];
         }
+        if ($data['r'] === 'director') {
+            $data['reviewer_scoring'] = array_fill_keys($data['reviewer_ids'], ['CC', 'FC', 'MC']);
+        }
         $data['idp_reviewer_ids'] = $this->normalizeReviewerIds($data, $user, 'idp_reviewer_ids', 'idp_reviewer_template_id', 'idp');
         if ($data['idp_reviewer_ids'] === [] && blank($data['idp_reviewer_template_id'] ?? null)) {
             $data['idp_reviewer_ids'] = $data['reviewer_ids'];
@@ -225,8 +233,10 @@ class UserController extends Controller
 
     private function isManagementExecutive(?string $role, ?string $workline): bool
     {
-        return in_array($this->normalizeRoleKey((string) $role), ['dean', 'deputy_dean', 'assistant_dean'], true)
-            && app(\App\Services\SsoWorklineNormalizer::class)->structureType($workline) === 'management';
+        return $role === 'director' || (
+            in_array($this->normalizeRoleKey((string) $role), ['dean', 'deputy_dean', 'assistant_dean'], true)
+            && app(\App\Services\SsoWorklineNormalizer::class)->structureType($workline) === 'management'
+        );
     }
 
     private function allowsMissingPositionFields(Request $request): bool
@@ -371,7 +381,7 @@ class UserController extends Controller
                 throw ValidationException::withMessages(['p' => 'กรุณาเลือกตำแหน่งจากทะเบียนของสายบริหารที่เลือก']);
             }
             // An executive keeps the academic department they belong to (optional).
-            $homeDepartment = trim((string) ($data['d'] ?? ''));
+            $homeDepartment = $roleKey === 'director' ? '' : trim((string) ($data['d'] ?? ''));
             if ($homeDepartment !== '' && ! DB::table('job_families')
                 ->join('worklines', 'job_families.workline_id', '=', 'worklines.id')
                 ->whereIn('worklines.name', ['สายวิชาการ', 'สายงานวิชาการ', 'วิชาการ'])
@@ -427,13 +437,14 @@ class UserController extends Controller
             ]);
         }
 
+        $data['l'] ??= null;
         $levelId = DB::table('levels')
             ->where('workline_id', $worklineId)
             ->where('name', $data['l'])
             ->whereNull('job_family_id')
             ->value('id');
 
-        if (! $levelId) {
+        if (! $levelId && ! (blank($data['l']) && app(\App\Services\SsoWorklineNormalizer::class)->structureType($data['w']) === 'management')) {
             throw ValidationException::withMessages([
                 'l' => 'กรุณาเลือกระดับตำแหน่งที่กำหนดไว้ในสายงานนี้',
             ]);

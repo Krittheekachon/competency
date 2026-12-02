@@ -100,6 +100,8 @@ const hasLegacyActivities = computed(() => (props.idp?.items || []).some(item =>
 const showLegacyIdp = computed(() => (props.idp as any)?.fillMode === 'form'
   || (!(props.idp as any)?.fillMode && ((page.props.idpFillMode || 'form') === 'form' || hasLegacyActivities.value)));
 const facultyIdpReadiness = computed(() => page.props.facultyIdpReadiness as { ready: boolean; message: string } | null);
+const facultyPendingNames = computed<string[]>(() => ((facultyIdpReadiness.value as any)?.pending || []));
+const isDirector = computed(() => String((props.user as any)?.r || (page.props as any).roleKey || '').toLowerCase() === 'director');
 const plans = ref<Plan[]>([]);
 const selectedGapId = ref<number | null>(null);
 const activeFormActivityKey = ref<string | null>(null);
@@ -1053,6 +1055,22 @@ const formBehaviorGroups = computed(() => failedGaps.value.flatMap(gap => {
 }));
 const formBehaviorTotal = computed(() => formBehaviorGroups.value.reduce((total, group) => total + group.rows.length, 0));
 const formBehaviorDone = computed(() => formBehaviorGroups.value.reduce((total, group) => total + (!planIssue(group.plan) ? group.rows.length : 0), 0));
+const directorIssueText = computed(() => facultyPendingNames.value.length
+  ? 'ยังส่งแผนรวมไม่ได้ ผลประเมินหรือข้อมูลยังไม่ครบ'
+  : selectedPlanIssue.value);
+const directorSteps = computed(() => {
+  const pending = facultyPendingNames.value.length;
+  const approved = failedGaps.value.length;
+  const total = approved + pending;
+  const assessDone = pending === 0 && total > 0;
+  const planDone = assessDone && formBehaviorTotal.value > 0 && formBehaviorDone.value === formBehaviorTotal.value;
+  const submitted = selectedPlanLocked.value;
+  return [
+    { key: 'assess', label: 'ผลประเมินอนุมัติครบ', value: `${approved}/${total}`, state: assessDone ? 'done' : 'current' },
+    { key: 'plan', label: 'กรอกแผน', value: `${formBehaviorDone.value}/${formBehaviorTotal.value}`, state: assessDone ? (planDone ? 'done' : 'current') : 'pending' },
+    { key: 'submit', label: 'ส่งให้ผู้อนุมัติ', value: submitted ? 'ส่งแล้ว' : 'ยังไม่ส่ง', state: submitted ? 'done' : (planDone ? 'current' : 'pending') },
+  ];
+});
 const openBehaviorEditor = async (plan: Plan, row: { key: string; description: string }) => {
   if (saveState.value === 'saving') return;
   clearAutoSaveTimer();
@@ -1115,13 +1133,20 @@ onBeforeUnmount(() => { if (activeBehaviorForm.value) document.body.style.overfl
 
 <template>
   <BehaviorIdpPlanner v-if="!showLegacyIdp" v-bind="props" />
-  <section v-else class="idp-page">
-    <div v-if="facultyIdpReadiness && !facultyIdpReadiness.ready" class="revision-alert" role="alert" data-testid="faculty-idp-readiness">
-      {{ facultyIdpReadiness.message }}
-    </div>
+  <section v-else class="idp-page" :class="{ 'is-director-idp': isDirector }">
+    <section v-if="facultyIdpReadiness && !facultyIdpReadiness.ready && isDirector" class="faculty-readiness is-amber" role="status" data-testid="faculty-idp-readiness">
+      <div class="faculty-readiness-head">
+        <span class="faculty-readiness-badge" aria-hidden="true">!</span>
+        <div>
+          <strong>ยังส่งแผนรวมไม่ได้</strong>
+          <p>ผลประเมินหรือข้อมูลยังไม่ครบ</p>
+        </div>
+      </div>
+    </section>
+    <div v-else-if="facultyIdpReadiness && !facultyIdpReadiness.ready" class="revision-alert" role="alert" data-testid="faculty-idp-readiness">{{ facultyIdpReadiness.message }}</div>
     <header class="page-header">
       <div>
-        <h1>แผนพัฒนา IDP</h1>
+        <h1 v-if="!isDirector">แผนพัฒนา IDP</h1>
         <p class="subtitle">{{ props.user?.t }}{{ props.user?.n || '-' }} · {{ props.user?.p || '-' }} · {{ props.user?.sso || '-' }}</p>
       </div>
     </header>
@@ -1154,13 +1179,19 @@ onBeforeUnmount(() => { if (activeBehaviorForm.value) document.body.style.overfl
       <span>รายการจะแสดงเมื่อผลประเมินอนุมัติแล้วและต้องพัฒนา</span>
     </div>
 
-    <div v-if="hasIdpReviewerSteps && idpGaps.length" class="form-behavior-overview">
-      <header class="form-list-heading"><h2>ทักษะที่ต้องพัฒนา</h2><span>{{ props.user?.t }}{{ props.user?.n || '-' }} · {{ props.user?.p || '-' }}</span></header>
+        <ol v-if="isDirector" class="idp-steps" aria-label="ความคืบหน้าแผน IDP">
+      <li v-for="(step, index) in directorSteps" :key="step.key" :class="`is-${step.state}`">
+        <span class="idp-step-marker" aria-hidden="true">{{ step.state === 'done' ? '✓' : index + 1 }}</span>
+        <span class="idp-step-copy"><strong>{{ step.label }}</strong><small>{{ step.value }}</small></span>
+      </li>
+    </ol>
+<div v-if="hasIdpReviewerSteps && idpGaps.length" class="form-behavior-overview">
+      <header class="form-list-heading"><h2>ทักษะที่ต้องพัฒนา</h2><span v-if="!isDirector">{{ props.user?.t }}{{ props.user?.n || '-' }} · {{ props.user?.p || '-' }}</span></header>
       <section v-for="(group, index) in formBehaviorGroups" :key="group.gap.id" class="form-skill-card">
         <button type="button" class="form-behavior-row" :class="!planIssue(group.plan) ? 'is-done' : 'is-pending'" :disabled="saveState === 'saving'" @click="openBehaviorEditor(group.plan, group.rows[0])">
           <span class="status-dot" aria-hidden="true"><svg v-if="!planIssue(group.plan)" width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="3"><path d="m4 10 4 4 8-8" /></svg></span>
-          <span class="form-behavior-copy"><strong>{{ group.gap.n }}</strong><span v-if="group.gap.actual != null && group.gap.expected != null" class="form-behavior-chip">ผลประเมินระดับ {{ group.gap.actual }} / คาดหวังระดับ {{ group.gap.expected }}</span></span>
-          <span :class="!planIssue(group.plan) ? 'form-edit-label' : 'badge-pending'">{{ isPlanLocked(group.plan) ? 'ดูรายละเอียด' : !planIssue(group.plan) ? 'แก้ไข' : 'ต้องกรอก ›' }}</span>
+          <span class="form-behavior-copy"><strong>{{ group.gap.n }}</strong><span v-if="group.gap.actual != null && group.gap.expected != null" class="form-behavior-chip" :class="{ 'is-gap': isDirector }"><template v-if="isDirector">ระดับ {{ group.gap.actual }} <i aria-hidden="true">→</i> คาดหวัง {{ group.gap.expected }}</template><template v-else>ผลประเมินระดับ {{ group.gap.actual }} / คาดหวังระดับ {{ group.gap.expected }}</template></span></span>
+          <span :class="!planIssue(group.plan) ? 'form-edit-label' : ((usesFacultyPlan && isDirector) ? 'badge-pending badge-action is-primary' : 'badge-pending')">{{ isPlanLocked(group.plan) ? 'ดูรายละเอียด' : !planIssue(group.plan) ? 'แก้ไข' : (isDirector ? 'กรอกแผน' : 'ต้องกรอก ›') }}</span>
         </button>
         <IdpMissingIndicators :groups="group.gap.missingIndicators || []" />
       </section>
@@ -1343,7 +1374,7 @@ onBeforeUnmount(() => { if (activeBehaviorForm.value) document.body.style.overfl
           </section>
 
           </div>
-          <footer class="behavior-editor-foot"><span v-if="selectedPlanIssue" role="status">{{ selectedPlanIssue }}</span><span v-if="submitError" role="alert">{{ submitError }}</span><button class="btn btn-s" type="button" :disabled="behaviorEditorSaving" @click="closeBehaviorEditor">{{ selectedPlanLocked ? 'ปิด' : 'ยกเลิก' }}</button><button v-if="!selectedPlanLocked" class="btn btn-p" type="button" :disabled="!!selectedPlanIssue || behaviorEditorSaving || saveState === 'saving'" @click="saveBehaviorEditor">{{ behaviorEditorSaving ? 'กำลังบันทึก…' : 'บันทึก' }}</button></footer>
+          <footer class="behavior-editor-foot"><span v-if="selectedPlanIssue" role="status">{{ isDirector ? directorIssueText : selectedPlanIssue }}</span><span v-if="submitError" role="alert">{{ submitError }}</span><button class="btn btn-s" type="button" :disabled="behaviorEditorSaving" @click="closeBehaviorEditor">{{ selectedPlanLocked ? 'ปิด' : 'ยกเลิก' }}</button><button v-if="!selectedPlanLocked" class="btn btn-p" type="button" :disabled="!!selectedPlanIssue || behaviorEditorSaving || saveState === 'saving'" @click="saveBehaviorEditor">{{ behaviorEditorSaving ? 'กำลังบันทึก…' : 'บันทึก' }}</button></footer>
         </section>
       </div>
     </Teleport>    <div v-if="!showLegacyIdp" class="workspace">
@@ -2043,7 +2074,8 @@ onBeforeUnmount(() => { if (activeBehaviorForm.value) document.body.style.overfl
 
     <footer v-if="hasIdpReviewerSteps && idpGaps.length" class="submit-bar form-overview-submit">
       <div><div class="form-completion-progress" aria-hidden="true"><span :style="{ width: `${formBehaviorTotal ? formBehaviorDone / formBehaviorTotal * 100 : 0}%` }"></span></div><strong>กรอกแล้ว {{ formBehaviorDone }}/{{ formBehaviorTotal }} ทักษะ</strong></div>
-      <div class="form-submit-actions"><button v-if="selectedPlanIssue" type="button" class="form-submit-issue" @click="openFirstIncompleteBehavior">{{ selectedPlanIssue }}</button><span v-if="submitError" role="alert">{{ submitError }}</span><button type="button" :disabled="!selectedPlan || selectedPlanLocked || saveState === 'saving' || !!selectedPlanIssue" @click="submitSelectedPlan">{{ selectedPlanLocked ? planStatusLabel(selectedPlan) : (usesFacultyPlan ? 'ส่งแผนให้ผู้อนุมัติ' : 'ส่งสมรรถนะนี้ให้หัวหน้า') }}</button></div>
+      <div class="form-submit-actions"><span v-if="isDirector && facultyPendingNames.length" class="form-submit-wait" :class="{ 'is-strong': isDirector }">รอผลประเมินอีก {{ facultyPendingNames.length }} สมรรถนะ</span>
+          <button v-else-if="selectedPlanIssue" type="button" class="form-submit-issue" @click="openFirstIncompleteBehavior">{{ selectedPlanIssue }}</button><span v-if="submitError" role="alert">{{ submitError }}</span><button type="button" :disabled="!selectedPlan || selectedPlanLocked || saveState === 'saving' || !!selectedPlanIssue" @click="submitSelectedPlan">{{ selectedPlanLocked ? planStatusLabel(selectedPlan) : (usesFacultyPlan ? 'ส่งแผนให้ผู้อนุมัติ' : 'ส่งสมรรถนะนี้ให้หัวหน้า') }}</button></div>
     </footer>
   </section>
 </template>
@@ -2436,4 +2468,38 @@ select:disabled { cursor: not-allowed; }
 .approach-modal-backdrop :is(p, li, span, small, button, strong) { font-size: 14px; }
 .form-modal :is(h3, h4), .behavior-form-editor :is(h2, h3, h4) { font-size: 16px; }
 .form-skill-card > .form-behavior-row { border: 0; border-radius: 10px; }.form-skill-card .form-behavior-copy strong { font-weight: 600; }
+.faculty-readiness { display:grid; gap:8px; padding:14px 16px; border:1px solid #f3c5b9; border-radius:10px; background:#fff8f4; color:#7c2d12; }
+.faculty-readiness-head { display:flex; align-items:flex-start; gap:10px; }
+.faculty-readiness-badge { display:grid; place-items:center; flex:0 0 22px; width:22px; height:22px; border-radius:50%; background:#c7432b; color:#fff; font-size:12px; font-weight:800; }
+.faculty-readiness-head strong { display:block; font-size:14px; color:#7c2d12; }
+.faculty-readiness-head p { margin:2px 0 0; font-size:12px; color:#9a3412; line-height:1.6; }
+.form-submit-wait { color:#9a3412; font-size:12px; font-weight:600; }
+.badge-action { display:inline-flex; align-items:center; justify-content:center; min-height:34px; padding:6px 14px; border:1px solid var(--color-primary-border,#f3c5b9); border-radius:999px; background:#fff; color:var(--color-primary,#c7432b); font-size:13px; font-weight:600; white-space:nowrap; }
+.form-behavior-row:hover .badge-action, .form-behavior-row:focus-visible .badge-action { background:var(--color-primary-soft,#fff2ee); }
+.is-director-idp .faculty-readiness.is-amber { border-color:#fcd34d; background:#fffbeb; color:#92400e; }
+.is-director-idp .faculty-readiness.is-amber .faculty-readiness-head strong { color:#92400e; }
+.is-director-idp .faculty-readiness.is-amber .faculty-readiness-head p { color:#a16207; }
+.is-director-idp .faculty-readiness.is-amber .faculty-readiness-badge { background:#d97706; }
+
+.idp-steps { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin:0; padding:0; list-style:none; }
+.idp-steps li { display:flex; align-items:flex-start; gap:10px; padding:12px 14px; border:1px solid #e5e7eb; border-radius:10px; background:#fff; }
+.idp-step-marker { display:grid; place-items:center; flex:0 0 24px; width:24px; height:24px; border-radius:50%; background:#eef1f4; color:#555d66; font-size:12px; font-weight:700; }
+.idp-steps li.is-done .idp-step-marker { background:#dcfce7; color:#15803d; }
+.idp-steps li.is-current { border-color:#f3c5b9; box-shadow:inset 0 0 0 1px #f3c5b9; }
+.idp-steps li.is-current .idp-step-marker { background:var(--color-primary,#c7432b); color:#fff; }
+.idp-step-copy { display:grid; gap:2px; min-width:0; }
+.idp-step-copy strong { color:#202428; font-size:13px; font-weight:600; }
+.idp-step-copy small { color:#8a949e; font-size:12px; font-variant-numeric:tabular-nums; }
+
+.is-director-idp .form-skill-card { border-left:1px solid #ece8e3; }
+.is-director-idp .form-behavior-chip.is-gap { display:inline-flex; align-items:center; gap:6px; }
+.is-director-idp .form-behavior-chip.is-gap i { font-style:normal; color:#8a949e; }
+.is-director-idp .badge-action.is-primary { min-height:44px; padding:0 18px; border-color:var(--color-primary,#c7432b); background:var(--color-primary,#c7432b); color:#fff; }
+.is-director-idp .form-behavior-row:hover .badge-action.is-primary,
+.is-director-idp .form-behavior-row:focus-visible .badge-action.is-primary { background:var(--color-primary-hover,#a93420); }
+.is-director-idp .form-behavior-row:focus-visible { outline:2px solid var(--color-focus,#1d4ed8); outline-offset:-2px; }
+.is-director-idp .form-submit-actions > button { min-height:44px; }
+.is-director-idp .form-submit-wait.is-strong { color:#92400e; font-size:13px; font-weight:700; }
+
+@media (max-width:768px) { .idp-steps { grid-template-columns:1fr; } }
 </style>

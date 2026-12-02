@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Services\AssessmentMethodResolver;
 use App\Services\AssessmentRoundReadinessService;
 use App\Services\CompetencyAssessmentSyncService;
+use App\Services\FcSelectionRuleResolver;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -29,6 +30,7 @@ class AssessmentRoundController extends Controller
             $roundId = DB::table('assessment_rounds')->insertGetId([
                 ...$this->roundValues($data, false),
                 'assessment_method' => $method,
+                'topic_assignment_mode' => $data['topic_assignment_mode'] ?? FcSelectionRuleResolver::HR_ASSIGNED,
                 'assessment_method_version' => AssessmentMethodResolver::CURRENT_VERSIONS[$method],
                 ...$this->expectedLevelValues($data),
                 'snapshot_required' => true,
@@ -45,6 +47,8 @@ class AssessmentRoundController extends Controller
                 DB::table('assessment_rounds')->lockForUpdate()->get(['id']);
                 DB::table('assessment_rounds')->where('is_active', true)->update([
                     'is_active' => false,
+                    'closed_at' => now(),
+                    'closed_by' => auth()->id(),
                     'updated_at' => now(),
                 ]);
                 DB::table('assessment_rounds')->where('id', $roundId)->update([
@@ -71,9 +75,15 @@ class AssessmentRoundController extends Controller
 
         DB::transaction(function () use ($data, $round): void {
             DB::table('assessment_rounds')->lockForUpdate()->get(['id']);
+            if ($data['is_active']) {
+                $this->assertNotClosed($round);
+            } elseif (DB::table('assessment_rounds')->where('id', $round)->value('is_active')) {
+                DB::table('assessment_rounds')->where('id', $round)->update(['closed_at' => now(), 'closed_by' => auth()->id()]);
+            }
             DB::table('assessment_rounds')->where('id', $round)->update([
                 ...$this->roundValues($data, false),
                 ...$this->methodValues($round, $data['assessment_method'] ?? null),
+                ...$this->topicAssignmentValues($round, $data['topic_assignment_mode'] ?? null),
                 ...$this->expectedLevelPolicyValues($round, $data),
                 'updated_at' => now(),
             ]);
@@ -83,7 +93,7 @@ class AssessmentRoundController extends Controller
                 DB::table('assessment_rounds')
                     ->where('id', '!=', $round)
                     ->where('is_active', true)
-                    ->update(['is_active' => false, 'updated_at' => now()]);
+                    ->update(['is_active' => false, 'closed_at' => now(), 'closed_by' => auth()->id(), 'updated_at' => now()]);
                 DB::table('assessment_rounds')->where('id', $round)->update([
                     'is_active' => true,
                     'closed_at' => null,
@@ -103,12 +113,15 @@ class AssessmentRoundController extends Controller
     public function activate(int $round): RedirectResponse
     {
         abort_unless(DB::table('assessment_rounds')->where('id', $round)->exists(), 404);
-        $this->readiness->assertReady($round);
 
         DB::transaction(function () use ($round): void {
             DB::table('assessment_rounds')->lockForUpdate()->get(['id']);
+            $this->assertNotClosed($round);
+            $this->readiness->assertReady($round);
             DB::table('assessment_rounds')->where('is_active', true)->update([
                 'is_active' => false,
+                'closed_at' => now(),
+                'closed_by' => auth()->id(),
                 'updated_at' => now(),
             ]);
             DB::table('assessment_rounds')->where('id', $round)->update([
@@ -126,21 +139,33 @@ class AssessmentRoundController extends Controller
 
     public function close(Request $request, int $round): RedirectResponse
     {
-        $assessmentRound = DB::table('assessment_rounds')->where('id', $round)->first();
-        abort_unless($assessmentRound, 404);
+        return DB::transaction(function () use ($request, $round): RedirectResponse {
+            DB::table('assessment_rounds')->lockForUpdate()->get(['id']);
+            $assessmentRound = DB::table('assessment_rounds')->where('id', $round)->first();
+            abort_unless($assessmentRound, 404);
 
-        if (! $assessmentRound->is_active) {
-            return back()->with('success', 'รอบการประเมินนี้ปิดอยู่แล้ว');
+            if (! $assessmentRound->is_active) {
+                return back()->with('success', 'รอบการประเมินนี้ปิดอยู่แล้ว');
+            }
+
+            DB::table('assessment_rounds')->where('id', $round)->update([
+                'is_active' => false,
+                'closed_at' => now(),
+                'closed_by' => $request->user()->id,
+                'updated_at' => now(),
+            ]);
+
+            return back()->with('success', 'สิ้นสุดรอบการประเมินแล้ว งาน Assessment และ IDP ที่เริ่มไว้ยังดำเนินการต่อด้วยข้อมูล snapshot เดิม');
+        });
+    }
+
+    private function assertNotClosed(int $round): void
+    {
+        if (DB::table('assessment_rounds')->where('id', $round)->whereNotNull('closed_at')->exists()) {
+            throw ValidationException::withMessages([
+                'round' => 'รอบการประเมินนี้สิ้นสุดแล้ว ไม่สามารถเปิดใช้งานซ้ำได้ กรุณาสร้างรอบใหม่',
+            ]);
         }
-
-        DB::table('assessment_rounds')->where('id', $round)->update([
-            'is_active' => false,
-            'closed_at' => now(),
-            'closed_by' => $request->user()->id,
-            'updated_at' => now(),
-        ]);
-
-        return back()->with('success', 'สิ้นสุดรอบการประเมินแล้ว งาน Assessment และ IDP ที่เริ่มไว้ยังดำเนินการต่อด้วยข้อมูล snapshot เดิม');
     }
 
     private function validated(Request $request, ?int $round = null): array
@@ -158,9 +183,11 @@ class AssessmentRoundController extends Controller
             'is_active' => ['required', 'boolean'],
             'copy_from_round_id' => ['nullable', 'integer', 'exists:assessment_rounds,id'],
             'assessment_method' => ['nullable', 'string', Rule::in(AssessmentMethodResolver::allowed())],
+            'topic_assignment_mode' => ['nullable', 'string', Rule::in([FcSelectionRuleResolver::HR_ASSIGNED, FcSelectionRuleResolver::EMPLOYEE_CHOICE])],
             'expected_level_mode' => ['nullable', 'string', Rule::in(['by_level', 'fixed'])],
             'expected_level_fixed' => ['nullable', 'integer', 'between:1,5', Rule::requiredIf(fn (): bool => $request->input('expected_level_mode') === 'fixed')],
         ], [
+            'topic_assignment_mode.in' => 'วิธีจัดหัวข้อการประเมินที่เลือกไม่ถูกต้อง',
             'expected_level_mode.in' => 'รูปแบบระดับความคาดหวังที่เลือกไม่ถูกต้อง',
             'expected_level_fixed.required' => 'กรุณาเลือกระดับความคาดหวังที่ใช้กับทุกคนในรอบนี้',
             'expected_level_fixed.between' => 'ระดับความคาดหวังต้องอยู่ระหว่าง 1 ถึง 5',
@@ -192,6 +219,22 @@ class AssessmentRoundController extends Controller
     private function assessmentMethods(): AssessmentMethodResolver
     {
         return app(AssessmentMethodResolver::class);
+    }
+
+    private function topicAssignmentValues(int $round, ?string $mode): array
+    {
+        $current = DB::table('assessment_rounds')->where('id', $round)->value('topic_assignment_mode');
+        if ($mode === null || $mode === $current) {
+            return [];
+        }
+
+        if (app(FcSelectionRuleResolver::class)->topicAssignmentLocked($round)) {
+            throw ValidationException::withMessages([
+                'topic_assignment_mode' => 'ไม่สามารถเปลี่ยนวิธีจัดหัวข้อได้ เนื่องจากมีบุคลากรเริ่มประเมินหรือส่งหัวข้อ FC ในรอบนี้แล้ว',
+            ]);
+        }
+
+        return ['topic_assignment_mode' => $mode];
     }
 
     private function methodValues(int $round, ?string $method): array
@@ -290,6 +333,14 @@ class AssessmentRoundController extends Controller
             ->where('position_competencies.assessment_round_id', $sourceRoundId);
         $competencies = $this->assessmentMethods()->whereCompatibleWithMethod($sourceQuery, $method)
             ->get(['position_competencies.position_id', 'position_competencies.position_title_id', 'position_competencies.competency_id'])
+            ->when(app(\App\Services\CompetencyLifecycleService::class)->enabled(), function ($rows) use ($targetRoundId) {
+                $lifecycle = app(\App\Services\CompetencyLifecycleService::class);
+                $lifecycle->lockCompetencies($rows->pluck('competency_id')->unique()->all());
+                $lifecycle->assertCopyRoundDated($targetRoundId, $rows->pluck('competency_id')->unique()->all(), 'self_assess_start');
+                $retiredIds = $lifecycle->retiredIds($targetRoundId);
+
+                return $rows->reject(fn ($row) => in_array((int) $row->competency_id, $retiredIds, true));
+            })
             ->map(fn (object $row): array => [
                 'assessment_round_id' => $targetRoundId,
                 'position_id' => $row->position_id,

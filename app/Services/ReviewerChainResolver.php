@@ -239,6 +239,15 @@ class ReviewerChainResolver
 
     public function firstReviewerId(object $user, string $chainType = 'assessment'): ?int
     {
+        if ($chainType === 'assessment' && config('director_parallel_assessment.enabled', false)) {
+            $owner = $user instanceof User ? $user : User::find((int) ($user->user_id ?? $user->id ?? 0));
+            $roundId = (int) ($user->assessment_round_id ?? 0)
+                ?: (int) DB::table('assessment_rounds')->where('is_active', true)->orderByDesc('id')->value('id');
+            $parallel = app(DirectorParallelAssessmentService::class);
+            if ($owner && $parallel->configuredFor($owner, $roundId)) {
+                return $parallel->configuredReviewerSteps($owner, $roundId)[0]['reviewer_id'] ?? null;
+            }
+        }
         $firstStep = $this->stepsForUser($user, $chainType)[0] ?? null;
 
         return $firstStep ? (int) $firstStep['reviewer_id'] : null;

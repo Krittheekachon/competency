@@ -11,6 +11,9 @@ const props = defineProps<{
   blocked?: boolean;
   blockReasons?: string[];
   readiness?: { key?: string; label?: string };
+  parallelEvidenceRequestedIds?: number[];
+  parallelSubmission?: { status: string; totalCount: number; submittedCount: number; remainingCount: number; reviewerCount: number } | null;
+  parallelEnabled?: boolean;
 }>();
 
 const page = usePage();
@@ -51,6 +54,8 @@ const reviewerSteps = computed(() => {
   return Array.isArray(props.user?.supervisorChain) ? props.user.supervisorChain : [];
 });
 const hasAssessmentReviewer = computed(() => reviewerSteps.value.length > 0);
+const parallelReviewers = computed(() => reviewerSteps.value.filter((reviewer: any) => reviewer.parallel));
+const parallelDean = computed(() => reviewerSteps.value.find((reviewer: any) => !reviewer.parallel && Number(reviewer.step) === 3));
 const structureIssues = computed(() => blockReasons.value.filter((reason) => !/ผู้ประเมิน|หัวหน้า/.test(reason)));
 const hasCompleteStructure = computed(() => structureIssues.value.length === 0);
 const hasAssignedCompetencies = computed(() => assignedCompetencies.value.length > 0);
@@ -211,6 +216,7 @@ const submittedAssessmentCount = computed(() =>
 );
 const competencyStatusLabel = (item: any) => {
   const status = competencyStatus(item);
+  if (props.parallelEnabled && status === 'self_submitted') return 'ส่งตรวจแล้ว · ผู้ประเมินตรวจพร้อมกัน';
   if (isReviewInProgressStatus(status)) return reviewProgressLabel(status);
   if (isFinalApprovedStatus(status)) return 'อนุมัติครบทุกลำดับแล้ว';
   if (status === 'revision_required') return 'ถูกส่งกลับ · รอแก้ไขและส่งประเมินใหม่';
@@ -486,12 +492,13 @@ const currentScore = computed(() => usesFacultyMethod.value
   : Math.min(5, selectedIndicators.value * 0.25).toFixed(2));
 const noteKey = computed(() => String(selectedCompetency.value?.id || ''));
 const selectedEvidences = computed(() => competencyEvidences.value[noteKey.value] || []);
-const requiresLevelEvidence = computed(() => usesFacultyMethod.value && facultyScore.value >= 5);
+const isParallelEvidenceRequested = computed(() => (props.parallelEvidenceRequestedIds || []).includes(Number(selectedCompetency.value?.id)));
+const requiresLevelEvidence = computed(() => (usesFacultyMethod.value && facultyScore.value >= 5) || isParallelEvidenceRequested.value);
 const isMissingLevelEvidence = computed(() => requiresLevelEvidence.value && selectedEvidences.value.length === 0);
 const isEvidenceRequested = computed(() => selectedCompetencyStatus.value === 'evidence_required');
 const canEditEvidence = computed(() => !isSelectedCompetencyLocked.value || isEvidenceRequested.value);
-const showEvidenceSection = computed(() => usesFacultyMethod.value
-  && (requiresLevelEvidence.value || isEvidenceRequested.value || selectedEvidences.value.length > 0));
+const showEvidenceSection = computed(() => isParallelEvidenceRequested.value || (usesFacultyMethod.value
+  && (requiresLevelEvidence.value || isEvidenceRequested.value || selectedEvidences.value.length > 0)));
 const evidenceRequestError = (error: any, fallback: string) => {
   const errors = error?.response?.data?.errors || {};
   const first = Object.values(errors).flat()[0];
@@ -684,9 +691,17 @@ onBeforeUnmount(() => {
         <div>
           <h2>ลำดับการประเมินของคุณ</h2>
         </div>
-        <span>ทั้งหมด {{ reviewerSteps.length }} ลำดับ</span>
+        <span v-if="parallelReviewers.length">ผู้ประเมิน {{ parallelReviewers.length }} คนพร้อมกัน → คณบดี</span>
+        <span v-else>ทั้งหมด {{ reviewerSteps.length }} ลำดับ</span>
       </header>
-      <div class="review-route-track">
+      <div v-if="parallelReviewers.length" class="review-route-track">
+        <div class="review-route-person employee"><span>1</span><div><strong>{{ props.user?.t || '' }}{{ props.user?.n || props.user?.name || 'ผู้รับการประเมิน' }}</strong><small>ประเมินตนเองและส่งตรวจทีละหัวข้อ</small></div></div>
+        <span class="review-route-arrow" aria-hidden="true">→</span>
+        <div class="review-route-person"><span>2</span><div><strong>ผู้ประเมิน {{ parallelReviewers.length }} คนพร้อมกัน</strong><small v-for="reviewer in parallelReviewers" :key="reviewer.id">{{ reviewer.name }}</small></div></div>
+        <span class="review-route-arrow" aria-hidden="true">→</span>
+        <div class="review-route-person"><span>3</span><div><strong>{{ parallelDean?.name || 'คณบดี' }}</strong><small>อนุมัติแต่ละหัวข้อเมื่อผู้ประเมินส่งผลครบทุกคน</small></div></div>
+      </div>
+      <div v-else class="review-route-track">
         <div class="review-route-person employee">
           <span>คุณ</span>
           <div>
@@ -709,7 +724,8 @@ onBeforeUnmount(() => {
         </template>
       </div>
       <footer v-if="fcSelectionRequired && !isFcSelectionApproved">
-        หัวข้อ FC จะถูกส่งให้หัวหน้าอนุมัติก่อนเริ่มทำแบบประเมิน
+        <template v-if="parallelReviewers.length">หัวข้อ FC จะถูกส่งให้ {{ parallelReviewers[0].name }} อนุมัติก่อนเริ่มทำแบบประเมิน</template>
+        <template v-else>หัวข้อ FC จะถูกส่งให้หัวหน้าอนุมัติก่อนเริ่มทำแบบประเมิน</template>
       </footer>
       <div class="review-route-help">
         <span aria-hidden="true">!</span>
@@ -1044,8 +1060,9 @@ onBeforeUnmount(() => {
           <section v-if="showEvidenceSection" class="emp-evidence-section" :class="{ missing: isMissingLevelEvidence }">
             <div class="emp-evidence-head">
               <div>
-                <h3>หลักฐานประกอบระดับ 5</h3>
+                <h3>{{ isParallelEvidenceRequested ? 'หลักฐานที่ผู้ประเมินร้องขอ' : 'หลักฐานประกอบระดับ 5' }}</h3>
                 <p v-if="isEvidenceRequested">ผู้ประเมินปรับผลเป็นระดับ 5 กรุณาแนบหลักฐานแล้วกดส่งหลักฐาน ระหว่างนี้แก้ไขผลการติ๊กไม่ได้</p>
+                <p v-else-if="isParallelEvidenceRequested">กรุณาแนบหลักฐานแล้วส่งหัวข้อนี้ใหม่ ผู้ประเมินทุกคนจะตรวจหัวข้อนี้อีกครั้ง</p>
                 <p v-else>ผลประเมินระดับ 5 ต้องแนบหลักฐานอย่างน้อย 1 รายการก่อนส่งตรวจ</p>
               </div>
               <span class="emp-level-status" :class="{ idle: !selectedEvidences.length, done: selectedEvidences.length > 0 }">
@@ -1129,7 +1146,8 @@ onBeforeUnmount(() => {
     <div v-if="showSubmitConfirm" class="confirm-backdrop" @click.self="cancelSubmitConfirm">
       <div class="confirm-modal">
         <div class="confirm-title">ยืนยันการส่งผลการประเมิน</div>
-        <p>หากกดบันทึกและส่งตรวจจะเป็นการยืนยันผลการประเมินและส่งต่อไปยังหัวหน้างาน ต้องการยืนยันหรือไม่</p>
+        <p v-if="parallelEnabled">ระบบจะส่งผลของหัวข้อนี้ให้ผู้ประเมินทุกคนทันที และคุณยังทำหัวข้ออื่นต่อได้ ต้องการยืนยันส่งหัวข้อนี้หรือไม่</p>
+        <p v-else>หากกดบันทึกและส่งตรวจจะเป็นการยืนยันผลการประเมินและส่งต่อไปยังหัวหน้างาน ต้องการยืนยันหรือไม่</p>
         <div class="confirm-actions">
           <button class="btn btn-s" type="button" @click="cancelSubmitConfirm">ยกเลิก</button>
           <button class="btn btn-t" type="button" :disabled="isSaving" @click="saveAndClose">ยืนยัน</button>

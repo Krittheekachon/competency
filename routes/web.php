@@ -60,6 +60,30 @@ if (app()->environment('local') && config('app.mock_sso_enabled')) {
 }
 
 Route::middleware(['auth', 'active'])->group(function () {
+    Route::get('/competencies/{competency}/lifecycle-preview', [\App\Http\Controllers\Admin\CompetencyRetirementController::class, 'preview'])
+        ->middleware('role:admin,hr')->name('competency-lifecycle.preview');
+    Route::post('/admin/competencies/{competency}/retire', [\App\Http\Controllers\Admin\CompetencyRetirementController::class, 'store'])
+        ->middleware('role:admin')->name('competency-lifecycle.retire');
+    Route::post('/hr/competencies/{competency}/reactivate', [\App\Http\Controllers\Hr\CompetencyReactivationController::class, 'store'])
+        ->middleware('role:hr')->name('competency-lifecycle.reactivate');
+    Route::get('/director/results', [\App\Http\Controllers\DirectorAssessmentController::class, 'results'])
+        ->middleware('role:director')->name('director.results');
+    Route::get('/director-parallel/review', [\App\Http\Controllers\DirectorParallelAssessmentController::class, 'review'])->name('director-parallel.review');
+    Route::get('/admin/director-idp', [\App\Http\Controllers\DirectorParallelIdpController::class, 'settings'])->middleware('role:admin')->name('admin.director-idp.index');
+    Route::put('/admin/director-idp/{director}', [\App\Http\Controllers\DirectorParallelIdpController::class, 'configure'])->middleware('role:admin')->name('admin.director-idp.update');
+    Route::get('/director-idp/review', [\App\Http\Controllers\DirectorParallelIdpController::class, 'review'])->name('director-idp.review');
+    Route::post('/director-idp/{attempt}/progress', [\App\Http\Controllers\DirectorParallelIdpController::class, 'progress'])->name('director-idp.progress');
+    Route::get('/director-parallel/inbox', [\App\Http\Controllers\DirectorParallelAssessmentController::class, 'inbox'])->name('director-parallel.inbox');
+    Route::post('/director-parallel/{batch}/review', [\App\Http\Controllers\DirectorParallelAssessmentController::class, 'saveReview'])->name('director-parallel.save-review');
+    Route::post('/director-parallel/{batch}/return', [\App\Http\Controllers\DirectorParallelAssessmentController::class, 'returnForRevision'])->name('director-parallel.return');
+    Route::post('/director-parallel/{batch}/finalize', [\App\Http\Controllers\DirectorParallelAssessmentController::class, 'finalize'])->name('director-parallel.finalize');
+    Route::get('/admin/director-parallel', [\App\Http\Controllers\DirectorParallelAssessmentController::class, 'settings'])->middleware('role:admin')->name('admin.director-parallel.index');
+    Route::put('/admin/director-parallel/{director}', [\App\Http\Controllers\DirectorParallelAssessmentController::class, 'configure'])->middleware('role:admin')->name('admin.director-parallel.update');
+    Route::get('/admin/director-settings', [\App\Http\Controllers\Admin\DirectorSettingController::class, 'index'])
+        ->middleware('role:admin')->name('admin.director-settings.index');
+    Route::put('/admin/director-settings/{director}', [\App\Http\Controllers\Admin\DirectorSettingController::class, 'update'])
+        ->middleware('role:admin')->name('admin.director-settings.update');
+
     Route::middleware('role:admin')->group(function () {
         Route::put('/admin/organization-chart/people', [\App\Http\Controllers\Admin\OrganizationChartController::class, 'update'])->name('admin.organization-chart.people.update');
         Route::post('/admin/users', [AdminUserController::class, 'store'])->name('admin.users.store');
@@ -103,6 +127,7 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::put('/admin/structure/support-units', [AdminStructureController::class, 'updateSupportUnit'])->name('admin.structure.support-units.update');
         Route::delete('/admin/structure/support-units', [AdminStructureController::class, 'destroySupportUnit'])->name('admin.structure.support-units.destroy');
         Route::post('/admin/structure/levels', [AdminStructureController::class, 'storeLevel'])->name('admin.structure.levels.store');
+        Route::post('/admin/structure/levels/import', [AdminStructureController::class, 'importLevels'])->name('admin.structure.levels.import');
         Route::put('/admin/structure/levels', [AdminStructureController::class, 'updateLevel'])->name('admin.structure.levels.update');
         Route::delete('/admin/structure/levels', [AdminStructureController::class, 'destroyLevel'])->name('admin.structure.levels.destroy');
         Route::post('/admin/structure/learning-methods', [AdminStructureController::class, 'storeLearningMethod'])->name('admin.structure.learning-methods.store');

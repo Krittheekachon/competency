@@ -1,9 +1,11 @@
 <script setup>
-import { computed, ref, watchEffect } from 'vue';
+import { computed, ref, watch, watchEffect } from 'vue';
 import { Head, router, usePage, useRemember } from '@inertiajs/vue3';
 import SidebarBrand from '../../Components/SidebarBrand.vue';
+import DirectorParallelNavigation from '../../Components/DirectorParallelNavigation.vue';
 import MobileSidebarClose from '../../Components/MobileSidebarClose.vue';
 import AssessmentSummaryBand from '../../Components/AssessmentSummaryBand.vue';
+import DirectorReviewerResults from '../../Components/DirectorReviewerResults.vue';
 import FacultyOverview from '../Analytics/FacultyOverview.vue';
 import { NAV_CONFIG, PAGE_TITLES, ROLES_CONFIG } from '../../data';
 import EmployeeAssess from '../Employee/EmployeeAssess.vue';
@@ -16,6 +18,7 @@ import IdpActivityProgressReview from './IdpActivityProgressReview.vue';
 import FcTopicApproval from '../Employee/FcTopicApproval.vue';
 import { assessmentReviewRoster, isInProgressAssessmentReview, isPendingAssessmentReview } from '../../utils/assessmentReviewRoster';
 import { availableAssessmentHubTab, initialAssessmentHubTab } from '../../utils/assessmentHubTab';
+import { directorAssessmentRoster, directorAssessmentDecision } from '../../utils/directorAssessmentRoster';
 const selectedEmployee = ref(null);
 const props = defineProps({
     roleKey: { type: String, default: null },
@@ -98,6 +101,19 @@ const learningMethods = ref([
 const authRoleKey = computed(() => normalizeRoleKey(props.roleKey || page.props.roleKey || page.props.currentUser?.r || page.props.auth?.user?.role_key || initialRoleKey));
 const fcTopicApprovalModule = computed(() => page.props.fcTopicApprovalModule || { enabled: false, items: [] });
 const assessmentApprovalModule = computed(() => page.props.assessmentApprovalModule || { enabled: false, items: [], pendingCount: 0 });
+const refreshedParallelInbox = ref(null);
+const parallelInboxLoading = ref(false);
+const parallelInboxError = ref('');
+const parallelAssessmentModule = computed(() => refreshedParallelInbox.value || assessmentApprovalModule.value.directorParallel || { enabled: false, items: [] });
+watch(() => page.props.assessmentApprovalModule?.directorParallel, () => { refreshedParallelInbox.value = null; });
+const assessmentPendingPeopleCount = computed(() => supervisorPendingRows.value.length);
+const assessmentResultQueueCount = computed(() => assessmentPendingPeopleCount.value);
+const assessmentQueueEmpty = computed(() => (fcTopicApprovalModule.value.items?.length || 0) + assessmentResultQueueCount.value === 0);
+const assessmentQueueLabel = computed(() => {
+    const actionable = (fcTopicApprovalModule.value.items?.length || 0) + assessmentPendingPeopleCount.value;
+    if (assessmentQueueEmpty.value) return 'ไม่มีงานรอดำเนินการ';
+    return `มี ${actionable} รายการรอดำเนินการ`;
+});
 const idpReviewModule = computed(() => page.props.idpReviewModule || { enabled: false, assignmentCount: 0 });
 const assessmentHubTab = ref(initialAssessmentHubTab(fcTopicApprovalModule.value.enabled));
 const currentRoleData = computed(() => ROLES_CONFIG[authRoleKey.value] || ROLES_CONFIG.dept_head || ROLES_CONFIG.supervisor);
@@ -418,7 +434,8 @@ const workflowNodeStateLabel = (state) => ({
     returned: 'ส่งกลับแก้ไข',
     waiting: 'รอ',
 }[state] || 'รอ');
-const supervisorApprovalRows = computed(() => assessmentReviewRoster(assessmentApprovalModule.value.items || [], users.value).map((person) => {
+const supervisorApprovalRows = computed(() => [...assessmentReviewRoster((assessmentApprovalModule.value.items || [])
+    .filter(assignment => !parallelAssessmentModule.value.items.some(batch => Number(batch.userId) === Number(assignment.employeeId))), users.value).map((person) => {
     const reviewStep = Number(person.assessmentAssignment.reviewStep) || reviewerStepForUser(person);
     const approvalTotalSteps = Number(person.assessmentAssignment.totalSteps) || reviewerStepCountForUser(person);
     const results = gapResultRows(person).map((row) => {
@@ -448,7 +465,7 @@ const supervisorApprovalRows = computed(() => assessmentReviewRoster(assessmentA
         statusMeta: supervisorApprovalStatus(person, results),
         submittedAt: results.find((row) => row.hasAssessment)?.updatedAt || person.updatedAt || '-',
     };
-}));
+}), ...directorAssessmentRoster(parallelAssessmentModule.value.items)]);
 const approvalRoleLabel = computed(() => ({
     supervisor: 'หัวหน้างาน',
     dept_head: 'หัวหน้าหน่วย',
@@ -589,6 +606,7 @@ const openedSupervisorCompetencyId = ref(null);
 const approvalDecision = ref(null);
 const approvalDecisionCompetency = ref(null);
 const approvalComment = ref('');
+const approvalRequestError = ref('');
 const reviewerComments = ref({});
 const reviewerIndicatorDrafts = ref({});
 const isSubmittingApprovalDecision = ref(false);
@@ -677,8 +695,8 @@ const selectedSupervisorLevels = computed(() => {
     });
 });
 const canDecideSupervisorCompetency = (row) =>
-    Boolean(row?.hasAssessment)
-    && row?.status === selectedSupervisorApproval.value?.approvalExpectedStatus;
+    row?.parallel ? row.parallel.actionable === true : (Boolean(row?.hasAssessment)
+    && row?.status === selectedSupervisorApproval.value?.approvalExpectedStatus);
 const aggregateAssessmentStatus = (rows, fallback = 'draft') => {
     const statuses = (rows || []).map((row) => row.status).filter(Boolean);
 
@@ -692,12 +710,14 @@ const canDecideSupervisorApproval = computed(() =>
     Boolean(approvalDecisionCompetency.value)
     && canDecideSupervisorCompetency(approvalDecisionCompetency.value),
 );
-const approvalCommentKey = (row) => `${selectedSupervisorApproval.value?.db_id || 'none'}:${competencyIdentity(row) || 'none'}`;
+const approvalCommentKey = (row) => `${selectedSupervisorApproval.value?.db_id || 'none'}:${competencyIdentity(row) || 'none'}${row?.parallel ? `:${row.parallel.batchId}` : ''}`;
 const approvalDecisionTitle = computed(() => approvalDecision.value === 'approve'
     ? `อนุมัติ ${approvalDecisionCompetency.value?.code || ''} ของ ${supervisorApprovalName.value}`
     : `ส่งกลับ ${approvalDecisionCompetency.value?.code || ''} ให้ประเมินใหม่`);
 const approvalDecisionMessage = computed(() => approvalDecision.value === 'approve'
-    ? 'สมรรถนะนี้จะถูกส่งต่อไปยังผู้ประเมินลำดับถัดไป หากไม่มีลำดับถัดไปจะปิดเป็นอนุมัติแล้ว'
+    ? (approvalDecisionCompetency.value?.parallel
+        ? (approvalDecisionCompetency.value.parallel.actorRole === 'dean' ? 'ยืนยันอนุมัติผลสมรรถนะนี้' : 'ส่งผลสมรรถนะนี้ให้ผู้อนุมัติสุดท้ายเมื่อผู้ประเมินร่วมส่งผลครบทุกคน')
+        : 'สมรรถนะนี้จะถูกส่งต่อไปยังผู้ประเมินลำดับถัดไป หากไม่มีลำดับถัดไปจะปิดเป็นอนุมัติแล้ว')
     : `สมรรถนะนี้จะถูกส่งกลับให้ ${supervisorApprovalName.value} ประเมินใหม่ โดยไม่กระทบสมรรถนะข้ออื่น`);
 const assessmentDraftKey = computed(() => selectedAssessment.value ? `${currentUser.value.sso || currentUser.value.n}:${selectedAssessment.value.sso || selectedAssessment.value.n}` : '');
 const activeDraft = computed(() => assessmentDrafts.value[assessmentDraftKey.value] || { scores: {}, feedback: {}, submitted: false });
@@ -1026,12 +1046,33 @@ const selectAssessmentEmployee = (person) => {
     assessmentSavedAt.value = '';
 };
 
-const openSupervisorApprovalModal = (person) => {
+let parallelInboxRequest = 0;
+const openSupervisorApprovalModal = async (person) => {
     selectedSupervisorApprovalSso.value = person.sso;
     openedSupervisorCompetencyId.value = null;
+    approvalRequestError.value = '';
+    parallelInboxError.value = '';
+    const requestId = ++parallelInboxRequest;
+    parallelInboxLoading.value = false;
+    if (!person.results?.some(row => row.parallel)) return;
+    parallelInboxLoading.value = true;
+    try {
+        const response = await fetch(route('director-parallel.inbox'), { headers: { Accept: 'application/json' }, cache: 'no-store' });
+        if (!response.ok) throw new Error('ไม่สามารถโหลดหัวข้อประเมินได้ กรุณาลองใหม่');
+        const latest = await response.json();
+        if (!Array.isArray(latest.items)) throw new Error('ไม่สามารถโหลดหัวข้อประเมินได้ กรุณาลองใหม่');
+        if (requestId === parallelInboxRequest) refreshedParallelInbox.value = { ...parallelAssessmentModule.value, items: latest.items };
+    } catch (error) {
+        if (requestId === parallelInboxRequest) parallelInboxError.value = error.message || 'ไม่สามารถโหลดหัวข้อประเมินได้ กรุณาลองใหม่';
+    } finally {
+        if (requestId === parallelInboxRequest) parallelInboxLoading.value = false;
+    }
 };
 
 const closeSupervisorApprovalModal = () => {
+    ++parallelInboxRequest;
+    parallelInboxLoading.value = false;
+    parallelInboxError.value = '';
     selectedSupervisorApprovalSso.value = null;
     openedSupervisorCompetencyId.value = null;
     approvalDecision.value = null;
@@ -1042,6 +1083,7 @@ const supervisorCompetencyKey = (row) => `${competencyIdentity(row)}`;
 const isSupervisorCompetencyOpen = (row) => openedSupervisorCompetencyId.value === supervisorCompetencyKey(row);
 const toggleSupervisorCompetency = (row) => {
     openedSupervisorCompetencyId.value = supervisorCompetencyKey(row);
+    if (row.parallel && reviewerComments.value[approvalCommentKey(row)] === undefined) reviewerComments.value[approvalCommentKey(row)] = row.note || '';
 };
 const closeSupervisorCompetencyModal = () => {
     if (isSubmittingApprovalDecision.value) return;
@@ -1050,7 +1092,7 @@ const closeSupervisorCompetencyModal = () => {
     approvalDecisionCompetency.value = null;
 };
 const checkedIndicatorKey = (row, level, index) => `${competencyIdentity(row)}:${level.id || level.lvl}:${index}`;
-const reviewerIndicatorDraftKey = (row) => `${selectedSupervisorApproval.value?.db_id || 'none'}:${competencyIdentity(row)}`;
+const reviewerIndicatorDraftKey = (row) => `${selectedSupervisorApproval.value?.db_id || 'none'}:${competencyIdentity(row)}${row?.parallel ? `:${row.parallel.batchId}` : ''}`;
 const reviewerCheckedIndicatorKeys = (row) => {
     // Reviewers who cannot score see the latest scorer's result, not the original self-assessment.
     if (!row?.canEditScore) return row?.reviewedIndicatorKeys || row?.checkedIndicatorKeys || [];
@@ -1082,6 +1124,7 @@ const toggleReviewerIndicator = (row, level, index) => {
 const totalIndicatorCount = (row) => scoringLevelsForRow(row)
     .reduce((total, level) => total + (level.indicators?.length || 0), 0);
 const reviewerScoreForRow = (row) => {
+    if (row?.parallel && !rowUsesFacultyMethod(row)) return Math.min(5, scoringIndicatorKeysForRow(row).length * 0.25);
     const countAt = (number) => {
         const level = scoringLevelsForRow(row).find((item) => Number(item.lvl ?? item.level) === number);
         return level ? checkedIndicatorsForLevel(row, level).length : 0;
@@ -1138,10 +1181,12 @@ const submitAssessmentToManager = () => {
 };
 const requestApprovalDecision = (decision, row) => {
     if (!selectedSupervisorApproval.value || !canDecideSupervisorCompetency(row)) return;
-    if (decision === 'reject' && row.canEditScore) return;
+    if (row.parallel && decision !== 'approve') return;
+    if (decision === 'reject' && row.canEditScore && !row.parallel) return;
     approvalDecisionCompetency.value = row;
     approvalDecision.value = decision;
     approvalComment.value = reviewerComments.value[approvalCommentKey(row)] ?? '';
+    approvalRequestError.value = '';
 };
 const closeApprovalDecision = () => {
     if (isSubmittingApprovalDecision.value) return;
@@ -1149,14 +1194,41 @@ const closeApprovalDecision = () => {
     approvalDecisionCompetency.value = null;
     approvalComment.value = '';
 };
-const submitApprovalDecision = () => {
+const submitApprovalDecision = async () => {
     const competency = approvalDecisionCompetency.value;
     if (!selectedSupervisorApproval.value || !approvalDecision.value || !competency) return;
 
     const decision = approvalDecision.value;
-    if (decision === 'reject' && competency.canEditScore) return;
+    if (competency.parallel && decision !== 'approve') return;
+    if (decision === 'reject' && competency.canEditScore && !competency.parallel) return;
     const comment = (reviewerComments.value[approvalCommentKey(competency)] || approvalComment.value || '').trim();
     if (decision === 'reject' && !comment) {
+        return;
+    }
+
+    if (competency.parallel) {
+        if (!canDecideSupervisorCompetency(competency) || isSubmittingApprovalDecision.value) return;
+        const request = directorAssessmentDecision(competency, decision, scoringIndicatorKeysForRow(competency), comment);
+        isSubmittingApprovalDecision.value = true;
+        approvalRequestError.value = '';
+        try {
+            const response = await fetch(route(`director-parallel.${request.action}`, request.batchId), {
+                method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '' },
+                body: JSON.stringify(request.payload),
+            });
+            const result = await response.json();
+            if (!response.ok) {
+                approvalRequestError.value = Object.values(result.errors || {}).flat().join(' ') || result.message || 'ไม่สามารถบันทึกข้อมูลได้';
+                return;
+            }
+            delete reviewerIndicatorDrafts.value[reviewerIndicatorDraftKey(competency)];
+            approvalDecision.value = null;
+            approvalDecisionCompetency.value = null;
+            openedSupervisorCompetencyId.value = null;
+            router.reload({ only: ['assessmentApprovalModule', 'directorParallelSelf'], preserveScroll: true });
+        } catch { approvalRequestError.value = 'ไม่สามารถบันทึกข้อมูลได้ กรุณาลองใหม่'; }
+        finally { isSubmittingApprovalDecision.value = false; }
         return;
     }
 
@@ -1261,6 +1333,7 @@ const logout = () => router.post(route('logout'));
             </button>
 
             <div class="sb-nav">
+                <DirectorParallelNavigation />
                 <div v-for="(section, sectionIndex) in navSections" :key="sectionIndex">
                     <div class="nav-sec">{{ section.sec }}</div>
                     <div
@@ -1558,14 +1631,14 @@ const logout = () => router.post(route('logout'));
                                 <h1>อนุมัติการประเมิน</h1>
                                 <p>พิจารณาหัวข้อก่อนเริ่มประเมิน และตรวจผลตามลำดับผู้บังคับบัญชา</p>
                             </div>
-                            <div class="assessment-queue-status" :class="{ clear: (fcTopicApprovalModule.items?.length || 0) + supervisorPendingRows.length === 0 }">
+                            <div class="assessment-queue-status" :class="{ clear: assessmentQueueEmpty }">
                                 <span aria-hidden="true"></span>
-                                <strong>{{ (fcTopicApprovalModule.items?.length || 0) + supervisorPendingRows.length === 0 ? 'ไม่มีงานรอดำเนินการ' : `มี ${(fcTopicApprovalModule.items?.length || 0) + supervisorPendingRows.length} รายการรอดำเนินการ` }}</strong>
+                                <strong>{{ assessmentQueueLabel }}</strong>
                             </div>
                         </header>
                         <nav v-if="assessmentApprovalModule.enabled" class="assessment-hub-tabs" aria-label="ประเภทงานอนุมัติ">
                             <button type="button" class="active" aria-current="page"><i aria-hidden="true">1</i><span><strong>หัวข้อการประเมิน</strong><small>ตรวจก่อนเปิดแบบประเมิน</small></span><b>{{ fcTopicApprovalModule.items?.length || 0 }}</b></button>
-                            <button type="button" @click="assessmentHubTab = 'results'"><i aria-hidden="true">2</i><span><strong>ผลการประเมิน</strong><small>ตรวจผลและส่งต่อ</small></span><b>{{ supervisorPendingRows.length }}</b></button>
+                            <button type="button" @click="assessmentHubTab = 'results'"><i aria-hidden="true">2</i><span><strong>ผลการประเมิน</strong><small>ตรวจผลและส่งต่อ</small></span><b>{{ assessmentResultQueueCount }}</b></button>
                         </nav>
                     </template>
                     <FcTopicApproval :module="fcTopicApprovalModule" :compact="activePage === 'dh-assess'" />
@@ -1578,14 +1651,14 @@ const logout = () => router.post(route('logout'));
                             <h1>อนุมัติการประเมิน</h1>
                             <p>พิจารณาหัวข้อก่อนเริ่มประเมิน และตรวจผลตามลำดับผู้บังคับบัญชา</p>
                         </div>
-                        <div class="assessment-queue-status" :class="{ clear: (fcTopicApprovalModule.items?.length || 0) + supervisorPendingRows.length === 0 }">
+                        <div class="assessment-queue-status" :class="{ clear: assessmentQueueEmpty }">
                             <span aria-hidden="true"></span>
-                            <strong>{{ (fcTopicApprovalModule.items?.length || 0) + supervisorPendingRows.length === 0 ? 'ไม่มีงานรอดำเนินการ' : `มี ${(fcTopicApprovalModule.items?.length || 0) + supervisorPendingRows.length} รายการรอดำเนินการ` }}</strong>
+                                <strong>{{ assessmentQueueLabel }}</strong>
                         </div>
                     </header>
                     <nav class="assessment-hub-tabs" aria-label="ประเภทงานอนุมัติ">
                         <button type="button" @click="assessmentHubTab = 'topics'"><i aria-hidden="true">1</i><span><strong>หัวข้อการประเมิน</strong><small>ตรวจก่อนเปิดแบบประเมิน</small></span><b>{{ fcTopicApprovalModule.items?.length || 0 }}</b></button>
-                        <button type="button" class="active" aria-current="page"><i aria-hidden="true">2</i><span><strong>ผลการประเมิน</strong><small>ตรวจผลและส่งต่อ</small></span><b>{{ supervisorPendingRows.length }}</b></button>
+                        <button type="button" class="active" aria-current="page"><i aria-hidden="true">2</i><span><strong>ผลการประเมิน</strong><small>ตรวจผลและส่งต่อ</small></span><b>{{ assessmentResultQueueCount }}</b></button>
                     </nav>
                     <template v-if="assessmentApprovalModule.enabled">
                         <section class="assessment-results-overview">
@@ -1803,7 +1876,7 @@ const logout = () => router.post(route('logout'));
                         </section>
 
                         <div v-if="selectedSupervisorApproval" class="approval-modal-backdrop" @click.self="closeSupervisorApprovalModal">
-                            <div class="approval-modal">
+                            <div class="approval-modal" :class="{ 'director-flow-person': selectedSupervisorApproval.results.some(row => row.parallel) }">
                                 <div class="approval-modal-head">
                                     <div>
                                         <div class="sec-t">ตรวจสอบผลประเมิน · {{ supervisorApprovalName }}</div>
@@ -1813,7 +1886,9 @@ const logout = () => router.post(route('logout'));
                                 </div>
 
                                 <div class="approval-modal-body">
-                                    <div v-for="row in selectedSupervisorApproval.results" :key="`detail-${supervisorCompetencyKey(row)}`" class="approval-competency-card" :class="{ disabled: !row.hasAssessment }">
+                                    <p v-if="parallelInboxLoading" role="status">กำลังโหลดหัวข้อประเมิน…</p>
+                                    <div v-else-if="parallelInboxError" role="alert"><p>{{ parallelInboxError }}</p><button class="btn btn-s" type="button" @click="openSupervisorApprovalModal(selectedSupervisorApproval)">ลองใหม่</button></div>
+                                    <div v-for="row in (parallelInboxLoading || parallelInboxError ? [] : selectedSupervisorApproval.results)" :key="`detail-${supervisorCompetencyKey(row)}`" class="approval-competency-card" :class="{ disabled: !row.hasAssessment }">
                                         <button
                                             class="approval-competency-head"
                                             :class="{ open: isSupervisorCompetencyOpen(row) }"
@@ -1896,8 +1971,9 @@ const logout = () => router.post(route('logout'));
                             </div>
                         </div>
 
+                        <Teleport to="body" :disabled="!selectedSupervisorCompetency?.parallel">
                         <div v-if="selectedSupervisorCompetency" class="competency-detail-backdrop" @click.self="closeSupervisorCompetencyModal">
-                            <section class="competency-detail-modal" role="dialog" aria-modal="true">
+                            <section class="competency-detail-modal" :class="{ 'director-flow-detail': !!selectedSupervisorCompetency.parallel }" role="dialog" aria-modal="true">
                                 <header class="competency-detail-head">
                                     <div>
                                         <div class="flex ic g10">
@@ -1914,6 +1990,10 @@ const logout = () => router.post(route('logout'));
                                 </header>
 
                                 <div class="competency-detail-body">
+                                    <DirectorReviewerResults v-if="selectedSupervisorCompetency.parallel?.reviewerResults.length"
+                                        :results="selectedSupervisorCompetency.parallel.reviewerResults" :levels="selectedSupervisorCompetency.levels"
+                                        :self-score="selectedSupervisorCompetency.selfScore" :expected="selectedSupervisorCompetency.expected"
+                                        :final-score="reviewerScoreForRow(selectedSupervisorCompetency)" :approved="selectedSupervisorCompetency.status === 'approved'" />
                                     <section v-if="selectedSupervisorCompetency.detail" class="approval-comment-box">
                                         <div class="fs12 fw8">คำอธิบายสมรรถนะ</div>
                                         <div>{{ selectedSupervisorCompetency.detail }}</div>
@@ -2033,7 +2113,7 @@ const logout = () => router.post(route('logout'));
                                             rows="3"
                                             :disabled="!canDecideSupervisorCompetency(selectedSupervisorCompetency)"
                                             @input="reviewerComments[approvalCommentKey(selectedSupervisorCompetency)] = $event.target.value"
-                                            placeholder="พิมพ์ข้อเสนอแนะ หากส่งกลับแก้ไขต้องกรอกเหตุผล"
+                                            :placeholder="selectedSupervisorCompetency.parallel ? 'พิมพ์ความเห็นประกอบผลประเมิน (ถ้ามี)' : 'พิมพ์ข้อเสนอแนะ หากส่งกลับแก้ไขต้องกรอกเหตุผล'"
                                         ></textarea>
                                     </label>
                                 </div>
@@ -2047,19 +2127,22 @@ const logout = () => router.post(route('logout'));
                                             : `ดูได้อย่างเดียว · ${competencyApprovalStatus(selectedSupervisorCompetency).label}` }}
                                     </span>
                                     <div v-if="canDecideSupervisorCompetency(selectedSupervisorCompetency)" class="flex g8">
-                                        <button v-if="!selectedSupervisorCompetency.canEditScore" class="btn btn-r" type="button" @click="requestApprovalDecision('reject', selectedSupervisorCompetency)">ส่งกลับแก้ไข</button>
+                                        <button v-if="!selectedSupervisorCompetency.parallel && !selectedSupervisorCompetency.canEditScore" class="btn btn-r" type="button" @click="requestApprovalDecision('reject', selectedSupervisorCompetency)">ส่งกลับแก้ไข</button>
                                         <button class="btn btn-t" type="button" @click="requestApprovalDecision('approve', selectedSupervisorCompetency)">
-                                            {{ selectedSupervisorCompetency.canEditScore ? 'ยืนยันผลการประเมิน' : 'ผ่านและส่งต่อ' }}
+                                            {{ selectedSupervisorCompetency.parallel?.actorRole === 'dean' ? 'ยืนยันคะแนนสุดท้าย' : (selectedSupervisorCompetency.canEditScore ? 'ยืนยันผลการประเมิน' : 'ผ่านและส่งต่อ') }}
                                         </button>
                                     </div>
                                 </footer>
                             </section>
                         </div>
 
-                        <div v-if="approvalDecision" class="approval-decision-backdrop" @click.self="closeApprovalDecision">
+                        </Teleport>
+                        <Teleport to="body" :disabled="!approvalDecisionCompetency?.parallel">
+                        <div v-if="approvalDecision" class="approval-decision-backdrop" :class="{ 'director-flow-decision': !!approvalDecisionCompetency?.parallel }" @click.self="closeApprovalDecision">
                             <div class="approval-decision-modal">
                                 <div class="approval-decision-title">{{ approvalDecisionTitle }}</div>
                                 <div class="approval-decision-message">{{ approvalDecisionMessage }}</div>
+                                <p v-if="approvalRequestError" class="approval-decision-warning" role="alert">{{ approvalRequestError }}</p>
                                 <div
                                     v-if="approvalDecision === 'reject' && !approvalComment.trim()"
                                     class="approval-decision-warning"
@@ -2082,6 +2165,7 @@ const logout = () => router.post(route('logout'));
                                 </div>
                             </div>
                         </div>
+                        </Teleport>
                     </template>
 
                     <template v-else>
@@ -3229,6 +3313,31 @@ const logout = () => router.post(route('logout'));
     gap: 20px;
     border-bottom: 1px solid var(--border);
     padding: 20px 24px;
+}
+
+.director-flow-detail { min-width: 0; }
+.competency-detail-modal.director-flow-detail { width: min(1180px, 100%); }
+.director-flow-detail .competency-detail-actions .btn { min-height: 44px; }
+.competency-detail-backdrop:has(.director-flow-detail),
+.approval-modal-backdrop:has(.director-flow-person),
+.director-flow-decision {
+    width: 100dvw;
+    max-width: 100dvw;
+    height: 100dvh;
+    box-sizing: border-box;
+    right: auto;
+    bottom: auto;
+}
+.director-flow-person { min-width: 0; }
+.director-flow-person .approval-modal-head > div { min-width: 0; overflow-wrap: anywhere; }
+.director-flow-person .approval-competency-head { flex-wrap: wrap; }
+.director-flow-person .approval-competency-head > div { min-width: 0; flex-wrap: wrap; overflow-wrap: anywhere; }
+.director-flow-detail .competency-detail-head > div { min-width: 0; overflow-wrap: anywhere; }
+@media(max-width:900px) {
+    .director-flow-detail .competency-detail-head { padding:16px; gap:12px; }
+    .director-flow-detail .competency-detail-head h2 { font-size:17px; }
+    .director-flow-detail .competency-detail-body { padding:14px; }
+    .director-flow-detail .competency-detail-actions { flex-wrap:wrap; padding:12px 16px; }
 }
 
 .competency-detail-head h2 {

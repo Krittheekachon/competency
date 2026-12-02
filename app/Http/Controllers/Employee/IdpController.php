@@ -359,6 +359,9 @@ class IdpController extends Controller
                         'updated_at' => now(),
                     ]);
                 }
+                if ($isSubmission) {
+                    app(\App\Services\DirectorParallelIdpService::class)->capture('plan', $itemId, $itemId, (int) $values['submission_version']);
+                }
             }
 
             $this->reviewWorkflow->syncParentStatus($idpId);

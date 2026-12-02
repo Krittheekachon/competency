@@ -13,6 +13,23 @@ class ReviewerScoringPermissionUiTest extends TestCase
     use BuildsFacultyAssessment;
     use RefreshDatabase;
 
+    public function test_all_director_reviewers_can_score_every_type_without_individual_grants(): void
+    {
+        $director = User::factory()->create(['role_id' => $this->roleId('director')]);
+        $first = User::factory()->create(['role_id' => $this->roleId('employee')]);
+        $second = User::factory()->create(['role_id' => $this->roleId('employee')]);
+        $outsider = User::factory()->create();
+        $this->assignReviewer($director, $first, 1, 'CC');
+        $this->assignReviewer($director, $second, 2);
+
+        $permissions = app(\App\Services\FacultyAssessmentPermissionResolver::class);
+        foreach (['CC', 'MC', 'FC1', 'FC2'] as $type) {
+            $this->assertTrue($permissions->canScore($first, $director, $type));
+            $this->assertTrue($permissions->canScore($second, $director, $type));
+            $this->assertFalse($permissions->canScore($outsider, $director, $type));
+        }
+    }
+
     public function test_can_edit_score_flag_follows_the_grant_per_reviewer_and_type(): void
     {
         $roundId = $this->activeFacultyRound();

@@ -41,6 +41,14 @@ class FacultyAssessmentPermissionResolver
      */
     public function canScore(User $reviewer, User $employee, string $competencyType): bool
     {
+        if ($employee->hasRole('director')) {
+            return $this->chains->stepForReviewer($employee, (int) $reviewer->id) !== null;
+        }
+
+        if ($reviewer->hasRole('director')) {
+            return app(DirectorAssessmentAccess::class)->isFinalReviewer($reviewer, $employee);
+        }
+
         $type = strtoupper(trim($competencyType));
         // FC is stored as FC1/FC2 sub-types; grants apply to the whole FC group.
         $type = str_starts_with($type, 'FC') ? 'FC' : $type;
