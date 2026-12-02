@@ -101,7 +101,7 @@ Checked behavior indicators are stored in `assessment_indicator_results`. Review
 
 HR assigns competencies to positions through `position_competencies` and configures the required FC count through `position_fc_selection_rules`.
 
-When a positive FC count exists for the user position, the employee must select FC topics first. The request is stored in `fc_topic_selections` and `fc_topic_selection_items`, then routed to the first assessment reviewer.
+When a positive FC count exists for the user position in a non-faculty round, the employee must select FC topics first (faculty-format rounds skip this flow entirely). The request is stored in `fc_topic_selections` and `fc_topic_selection_items`, then routed to the first assessment reviewer.
 
 `Employee\FcTopicSelectionController` handles employee submission. `FcTopicSelectionApprovalController` handles first-reviewer approval and rejection.
 

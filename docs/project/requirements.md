@@ -57,7 +57,8 @@ The Thai role naming currently used in UI is:
 
 ### FC Topic Selection
 
-- FC topic pre-selection applies only when `position_fc_selection_rules.required_fc_count > 0`.
+- FC topic pre-selection never applies in a faculty-format round (`assessment_rounds.assessment_method = faculty`): `FcSelectionRuleResolver` returns 0, employees assess every FC bound to their position, there is no topic approval queue, HR cannot set FC counts for the round, and submitting a selection is rejected.
+- In other rounds, FC topic pre-selection applies only when `position_fc_selection_rules.required_fc_count > 0`.
 - Missing rule or `required_fc_count = 0` means no FC pre-selection flow.
 - The required FC count must not exceed the number of FC competencies assigned to that position.
 - Users may select FC topics only from FC competencies already assigned to their position.

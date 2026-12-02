@@ -1941,7 +1941,7 @@ class DashboardController extends Controller
     {
         $roundId = $this->activeRoundId();
 
-        if (! $roundId) {
+        if (! $roundId || ! $this->fcSelectionRules->selectionApplies($roundId)) {
             return ['enabled' => false, 'items' => []];
         }
 
@@ -2400,48 +2400,41 @@ class DashboardController extends Controller
             ? $this->levelEvidences->payloadsForAssessments($gapRows->pluck('assessment_id')->filter()->unique()->values())
             : collect();
 
-        $reviewHistoryByAssessmentCompetency = DB::table('scores')
-            ->join('users as score_reviewers', 'scores.assessor_id', '=', 'score_reviewers.id')
-            ->whereIn('scores.assessment_id', $gapRows->pluck('assessment_id')->filter()->unique()->values())
-            ->where('scores.assessor_role', 'like', 'supervisor_%')
-            ->whereIn('scores.status', ['approved', 'rejected'])
+        $reviewHistoryByAssessmentCompetency = DB::table('assessment_review_events as review_events')
+            ->join('users as score_reviewers', 'review_events.reviewer_id', '=', 'score_reviewers.id')
+            ->whereIn('review_events.assessment_id', $gapRows->pluck('assessment_id')->filter()->unique()->values())
+            ->whereIn('review_events.decision', ['approved', 'rejected', 'evidence_requested'])
             ->select(
-                'scores.assessment_id',
-                'scores.competency_id',
-                'scores.assessor_id',
-                'scores.assessor_role',
-                'scores.comment',
-                'scores.status',
-                'scores.submitted_at',
-                'scores.updated_at',
+                'review_events.id',
+                'review_events.assessment_id',
+                'review_events.competency_id',
+                'review_events.reviewer_id',
+                'review_events.review_step',
+                'review_events.comment',
+                'review_events.decision',
+                'review_events.decided_at',
                 'score_reviewers.title as reviewer_title',
                 'score_reviewers.name as reviewer_name',
                 'score_reviewers.position as reviewer_position',
             )
+            ->orderBy('review_events.decided_at')
+            ->orderBy('review_events.id')
             ->get()
-            ->groupBy(fn (object $score): string => $score->assessment_id.':'.$score->competency_id)
-            ->map(fn ($scores): array => $scores
-                ->map(function (object $score): array {
-                    preg_match('/^supervisor_(\d+)$/', (string) $score->assessor_role, $matches);
-
-                    return [
-                        'reviewerId' => (int) $score->assessor_id,
-                        'reviewerName' => trim(
-                            (string) ($score->reviewer_title ?? '')
-                            .(string) ($score->reviewer_name ?? '')
-                        ),
-                        'reviewerPosition' => $score->reviewer_position ?? '',
-                        'reviewStep' => isset($matches[1]) ? (int) $matches[1] : null,
-                        'comment' => trim((string) $score->comment),
-                        'decision' => $score->status,
-                        'submittedAt' => $score->submitted_at ?? $score->updated_at,
-                    ];
-                })
-                ->sortBy(fn (array $comment): string => sprintf(
-                    '%04d-%s',
-                    $comment['reviewStep'] ?? 9999,
-                    (string) $comment['submittedAt'],
-                ))
+            ->groupBy(fn (object $event): string => $event->assessment_id.':'.$event->competency_id)
+            ->map(fn ($events): array => $events
+                ->map(fn (object $event): array => [
+                    'id' => (int) $event->id,
+                    'reviewerId' => (int) $event->reviewer_id,
+                    'reviewerName' => trim(
+                        (string) ($event->reviewer_title ?? '')
+                        .(string) ($event->reviewer_name ?? '')
+                    ),
+                    'reviewerPosition' => $event->reviewer_position ?? '',
+                    'reviewStep' => $event->review_step !== null ? (int) $event->review_step : null,
+                    'comment' => trim((string) $event->comment),
+                    'decision' => $event->decision,
+                    'submittedAt' => $event->decided_at,
+                ])
                 ->values()
                 ->all());
 
@@ -2502,8 +2495,12 @@ class DashboardController extends Controller
                     'reviewerComment' => $gap->evaluator_comment ?? '',
                     'reviewHistory' => $reviewHistoryByAssessmentCompetency
                         ->get($gap->assessment_id.':'.$gap->competency_id, []),
+                    // Employee-facing comments keep one (latest) entry per reviewer; the full log stays in reviewHistory.
                     'reviewerComments' => collect($reviewHistoryByAssessmentCompetency
                         ->get($gap->assessment_id.':'.$gap->competency_id, []))
+                        ->groupBy(fn (array $review): string => $review['reviewerId'].':'.($review['reviewStep'] ?? ''))
+                        ->map(fn ($reviews): array => $reviews->last())
+                        ->sortBy(fn (array $review): int => $review['reviewStep'] ?? 9999)
                         ->filter(fn (array $review): bool => $review['comment'] !== '')
                         ->values()
                         ->all(),

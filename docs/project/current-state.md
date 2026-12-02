@@ -11,7 +11,7 @@
 - Canonical assessment positions through `position_titles`, with legacy `positions` retained for organization placement compatibility.
 - HR position competency assignment through `position_competencies.position_title_id`.
 - HR FC selection count configuration through `position_fc_selection_rules.position_title_id`.
-- FC topic selection submission and first-reviewer approval.
+- FC topic selection submission and first-reviewer approval (non-faculty rounds only; faculty rounds assess every position FC without selection).
 - Self-assessment draft, submit, reviewer approve, and reviewer reject.
 - Competency gap calculation and IDP requirement marking.
 - IDP draft/save/submit per competency item.

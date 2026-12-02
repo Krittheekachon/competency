@@ -545,6 +545,9 @@ const uploadEvidence = async () => {
     isUploadingEvidence.value = false;
   }
 };
+const uploadEvidenceFiles = () => {
+  if (evidenceFileInput.value?.files?.length) uploadEvidence();
+};
 const removeEvidence = async (evidence: any) => {
   if (!selectedCompetency.value || !canEditEvidence.value || isUploadingEvidence.value) return;
   const competencyId = String(selectedCompetency.value.id);
@@ -645,7 +648,6 @@ onBeforeUnmount(() => {
     <div class="page-head">
       <div>
         <h1>{{ fcSelectionRequired && !isFcSelectionApproved ? 'เริ่มกระบวนการประเมิน' : 'ประเมินตนเอง' }}</h1>
-        <p>ดำเนินการตามขั้นตอนให้ครบ ก่อนส่งผลให้หัวหน้าตรวจสอบ</p>
       </div>
       <span class="b" :class="!isBaseAssessmentReady || isAssessmentBlocked ? 'br' : 'bgr'">
         {{ !isBaseAssessmentReady || isAssessmentBlocked ? 'ยังไม่พร้อมประเมิน' : 'พร้อมประเมิน' }}
@@ -1087,19 +1089,29 @@ onBeforeUnmount(() => {
             </ul>
 
             <div v-if="canEditEvidence" class="emp-evidence-form">
-              <input
-                ref="evidenceFileInput"
-                class="inp"
-                type="file"
-                multiple
-                accept=".jpg,.jpeg,.png,.webp,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt"
-              />
-              <input v-model="evidenceLinkUrl" class="inp" type="url" placeholder="หรือวางลิงก์หลักฐาน https://..." />
-              <input v-model="evidenceLinkDescription" class="inp" type="text" maxlength="255" placeholder="คำอธิบายลิงก์ (ถ้ามี)" />
-              <button class="btn btn-p btn-sm" type="button" :disabled="isUploadingEvidence" @click="uploadEvidence">
-                {{ isUploadingEvidence ? 'กำลังแนบ...' : 'แนบหลักฐาน' }}
-              </button>
-              <small class="emp-evidence-hint">รองรับรูปภาพ PDF เอกสาร Office และไฟล์ข้อความ ขนาดไม่เกิน 10 MB ต่อไฟล์</small>
+              <div class="emp-evidence-block">
+                <span class="emp-evidence-label">อัปโหลดไฟล์ <em>(แนบทันทีเมื่อเลือกไฟล์)</em></span>
+                <input
+                  ref="evidenceFileInput"
+                  class="inp"
+                  type="file"
+                  multiple
+                  accept=".jpg,.jpeg,.png,.webp,.pdf,.txt"
+                  :disabled="isUploadingEvidence"
+                  @change="uploadEvidenceFiles"
+                />
+                <small class="emp-evidence-hint"><span class="emp-required">*</span> รองรับไฟล์รูปภาพ PDF และไฟล์ข้อความ ขนาดไม่เกิน 10 MB ต่อไฟล์</small>
+              </div>
+              <div class="emp-evidence-block">
+                <span class="emp-evidence-label">หรือแนบลิงก์</span>
+                <div class="emp-evidence-link">
+                  <input v-model="evidenceLinkUrl" class="inp" type="url" placeholder="วางลิงก์ https://..." @keydown.enter.prevent="uploadEvidence" />
+                  <input v-model="evidenceLinkDescription" class="inp" type="text" maxlength="255" placeholder="คำอธิบาย (ถ้ามี)" @keydown.enter.prevent="uploadEvidence" />
+                  <button class="btn btn-p btn-sm" type="button" :disabled="isUploadingEvidence || !evidenceLinkUrl.trim()" @click="uploadEvidence">
+                    {{ isUploadingEvidence ? 'กำลังแนบ...' : '+ เพิ่มลิงก์' }}
+                  </button>
+                </div>
+              </div>
             </div>
             <p v-if="evidenceError" class="emp-evidence-error">{{ evidenceError }}</p>
           </section>
@@ -1169,12 +1181,17 @@ onBeforeUnmount(() => {
 .emp-evidence-list li { display: flex; align-items: center; gap: 10px; min-width: 0; border: 1px solid #e5e7eb; border-radius: 8px; background: #fff; padding: 8px 10px; }
 .emp-evidence-list a { flex: 1 1 auto; min-width: 0; overflow: hidden; color: var(--blue); font-size: 13px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
 .emp-evidence-list small { color: var(--text3); font-size: 11px; }
-.emp-evidence-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
-.emp-evidence-form .btn { justify-self: start; }
+.emp-evidence-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.emp-required { color: #d92d20; font-weight: 800; }
+.emp-evidence-block { display: grid; gap: 6px; }
+.emp-evidence-label { color: var(--text2); font-size: 13px; font-weight: 700; }
+.emp-evidence-label em { color: var(--text3); font-size: 12px; font-style: normal; font-weight: 500; }
+.emp-evidence-link { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.2fr) auto; gap: 8px; }
 .emp-evidence-hint { grid-column: 1 / -1; color: var(--text3); font-size: 11px; }
 .emp-evidence-error { margin: 0; color: #b42318; font-size: 12px; font-weight: 800; }
 @media (max-width: 900px) {
   .emp-evidence-form { grid-template-columns: minmax(0, 1fr); }
+  .emp-evidence-link { grid-template-columns: minmax(0, 1fr); }
 }
 .assessment-page-content { display: grid; gap: 20px; }
 .assessment-page-content.is-round-closed {

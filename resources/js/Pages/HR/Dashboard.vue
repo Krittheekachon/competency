@@ -974,7 +974,11 @@ const formatWeight = (weight) => {
                                 </div>
                             </div>
                         </div>
-                        <div class="position-card fc-rule-card fc-animated-section">
+                        <div v-if="selectedRoundMethod === 'faculty'" class="position-card fc-rule-note">
+                            <h3>การเลือก FC</h3>
+                            <p class="position-card-sub">รอบรูปแบบคณะไม่ต้องเลือกหัวข้อ FC บุคลากรจะประเมิน FC ทุกข้อที่ผูกกับตำแหน่งนี้{{ assignedFcCompetencyCount ? ` (${assignedFcCompetencyCount} ข้อ)` : '' }} ไม่ต้องรอหัวหน้าอนุมัติหัวข้อ</p>
+                        </div>
+                        <div v-else class="position-card fc-rule-card fc-animated-section">
                             <header class="fc-animated-head">
                                 <div class="fc-title-line">
                                     <h3>กำหนดจำนวน FC ที่ต้องเลือก <small>(จาก FC {{ assignedFcCompetencyCount }} ข้อ)</small></h3>
