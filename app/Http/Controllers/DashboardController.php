@@ -181,7 +181,9 @@ class DashboardController extends Controller
             );
         }
         $fcTopicApprovalModule = $this->fcTopicApprovalModuleForReviewer($currentUser);
-        $assessmentApprovalModule = $this->withDirectorAssessmentApprovals($this->assessmentApprovalModuleForReviewer($currentUser), $currentUser);
+        $reviewRoundId = $this->resolveReviewRoundId($request);
+        $reviewRounds = $this->reviewRoundsPayload();
+        $assessmentApprovalModule = $this->withDirectorAssessmentApprovals($this->assessmentApprovalModuleForReviewer($currentUser, $reviewRoundId), $currentUser, $reviewRoundId);
         $reviewerTeamUsers = ($assessmentApprovalModule['enabled'] ?? false)
             && ! in_array($role, ['supervisor', 'dept_head', 'division_head', 'academic_department_head', 'deputy_dean', 'assistant_dean'], true)
             ? $this->dashboardUsersForReviewer($currentUser, ['assessment'])
@@ -207,6 +209,8 @@ class DashboardController extends Controller
             'teamIdpAnalytics' => $teamIdpAnalytics,
             'fcTopicApprovalModule' => $fcTopicApprovalModule,
             'assessmentApprovalModule' => $assessmentApprovalModule,
+            'reviewRoundId' => $reviewRoundId,
+            'reviewRounds' => $reviewRounds,
             'reviewerTeamUsers' => $reviewerTeamUsers,
             'activeAssessmentMethod' => $activeRound ? [
                 'method' => $activeRound->assessment_method,
@@ -2056,9 +2060,12 @@ class DashboardController extends Controller
         ];
     }
 
-    private function withDirectorAssessmentApprovals(array $module, User $reviewer): array
+    private function withDirectorAssessmentApprovals(array $module, User $reviewer, ?int $roundId = null): array
     {
         $parallel = app(\App\Services\DirectorParallelAssessmentService::class)->approvalModule($reviewer);
+        if ($roundId && ! empty($parallel['items'])) {
+            $parallel['items'] = array_values(array_filter($parallel['items'], fn ($item) => (int) ($item['roundId'] ?? 0) === $roundId));
+        }
         if ($parallel['enabled']) {
             // A submitted director topic has one runtime flow, even when old
             // sequential reviewer assignments still reference the same person.
@@ -2077,7 +2084,7 @@ class DashboardController extends Controller
         return $module;
     }
 
-    private function assessmentApprovalModuleForReviewer(User $reviewer): array
+    private function assessmentApprovalModuleForReviewer(User $reviewer, ?int $roundId = null): array
     {
         if (! $this->schemaHasTable('user_reviewer_steps')) {
             return ['enabled' => false, 'items' => [], 'pendingCount' => 0];
@@ -2103,7 +2110,7 @@ class DashboardController extends Controller
             ->keyBy('id');
 
         $items = $assignedSteps
-            ->map(function (object $assigned) use ($employees, $reviewer): ?array {
+            ->map(function (object $assigned) use ($employees, $reviewer, $roundId): ?array {
                 $employee = $employees->get($assigned->user_id);
                 if (! $employee) {
                     return null;
@@ -2111,7 +2118,7 @@ class DashboardController extends Controller
 
                 $step = (int) $assigned->step_order;
                 $expectedStatus = $this->reviewerChainResolver->pendingStatusForStep($step);
-                $allCompetencies = collect($this->competencyGapsForUser($employee));
+                $allCompetencies = collect($this->competencyGapsForUser($employee, $roundId));
                 $assessmentIds = $allCompetencies->pluck('assessmentId')->filter()->unique()->values();
                 $reviewerIndicatorKeys = DB::table('assessment_reviewer_indicator_results')
                     ->where('reviewer_id', $reviewer->id)
@@ -3586,6 +3593,29 @@ class DashboardController extends Controller
     /**
      * Round shown as "current" on self-service result pages: the active round, else the latest one.
      */
+    private function resolveReviewRoundId(Request $request): ?int
+    {
+        $requested = (int) $request->integer('round');
+
+        if ($requested > 0 && DB::table('assessment_rounds')->where('id', $requested)->exists()) {
+            return $requested;
+        }
+
+        return $this->currentRoundId();
+    }
+
+    private function reviewRoundsPayload(): array
+    {
+        return DB::table('assessment_rounds')
+            ->orderByDesc('year')->orderByDesc('id')
+            ->get(['id', 'name', 'year', 'is_active'])
+            ->map(fn ($round): array => [
+                'id' => (int) $round->id,
+                'name' => (string) $round->name,
+                'year' => $round->year,
+                'isActive' => (bool) $round->is_active,
+            ])->all();
+    }
     private function currentRoundId(): ?int
     {
         $roundId = $this->activeRoundId()

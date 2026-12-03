@@ -38,7 +38,11 @@ const defaultPageForRole = () => 'emp-assess';
 
 const page = usePage();
 const activeCycleName = computed(() => page.props.activeCycleName || 'รอบประเมินปัจจุบัน');
-const roundUsesFacultyMethod = computed(() => page.props.activeAssessmentMethod?.method === 'faculty');
+const reviewRounds = computed(() => page.props.reviewRounds || []);
+const reviewRoundId = computed(() => page.props.reviewRoundId ?? null);
+const changeReviewRound = (event) => {
+    router.get(route('dashboard'), { page: 'dh-assess', round: event.target.value }, { preserveState: true, preserveScroll: true, replace: true });
+};const roundUsesFacultyMethod = computed(() => page.props.activeAssessmentMethod?.method === 'faculty');
 const FACULTY_SCORING_LEVELS = [1, 3, 5];
 // Assessed per competency: MC keeps the university format (all levels) inside a faculty round.
 const rowUsesFacultyMethod = (row) => (row?.assessmentMethod ? row.assessmentMethod === 'faculty' : roundUsesFacultyMethod.value);
@@ -1628,6 +1632,12 @@ const logout = () => router.post(route('logout'));
                             <div class="assessment-hub-copy">
                                 <h1>อนุมัติการประเมิน</h1>
                             </div>
+                            <div class="review-round-filter">
+                                <label for="review-round">รอบประเมิน</label>
+                                <select id="review-round" :value="reviewRoundId ?? ''" @change="changeReviewRound">
+                                    <option v-for="round in reviewRounds" :key="round.id" :value="round.id">{{ round.name }}{{ round.isActive ? '' : ' · ปิดแล้ว' }}</option>
+                                </select>
+                            </div>
                         </header>
                         <nav v-if="assessmentApprovalModule.enabled" class="assessment-hub-tabs" aria-label="ประเภทงานอนุมัติ">
                             <button type="button" class="active" aria-current="page"><i aria-hidden="true">1</i><span><strong>หัวข้อการประเมิน</strong><small>ตรวจก่อนเปิดแบบประเมิน</small></span><b>{{ fcTopicApprovalModule.items?.length || 0 }}</b></button>
@@ -1641,6 +1651,12 @@ const logout = () => router.post(route('logout'));
                     <header class="assessment-hub-header">
                         <div class="assessment-hub-copy">
                             <h1>อนุมัติการประเมิน</h1>
+                        </div>
+                        <div class="review-round-filter">
+                            <label for="review-round-results">รอบประเมิน</label>
+                            <select id="review-round-results" :value="reviewRoundId ?? ''" @change="changeReviewRound">
+                                <option v-for="round in reviewRounds" :key="round.id" :value="round.id">{{ round.name }}{{ round.isActive ? '' : ' · ปิดแล้ว' }}</option>
+                            </select>
                         </div>
                     </header>
                     <nav v-if="fcTopicApprovalModule.enabled" class="assessment-hub-tabs" aria-label="ประเภทงานอนุมัติ">
@@ -5119,5 +5135,14 @@ const logout = () => router.post(route('logout'));
         grid-template-columns: repeat(2, minmax(120px, 1fr));
         overflow-x: auto;
     }
+}
+.review-round-filter { display: flex; align-items: center; gap: 8px; }
+.review-round-filter label { color: var(--text3); font-size: 11px; font-weight: 600; white-space: nowrap; }
+.review-round-filter select { min-height: 36px; min-width: 190px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: #fff; color: var(--text); font-size: 13px; }
+.review-round-filter select:focus-visible { outline: 2px solid var(--color-focus, #1d4ed8); outline-offset: 2px; }
+@media (max-width: 640px) {
+    .assessment-hub-header { flex-wrap: wrap; }
+    .review-round-filter { width: 100%; }
+    .review-round-filter select { flex: 1; min-width: 0; }
 }
 </style>

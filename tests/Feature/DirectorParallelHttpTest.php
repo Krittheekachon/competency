@@ -382,7 +382,7 @@ class DirectorParallelHttpTest extends TestCase
             ->assertDontSee('private-review-')->assertInertia(fn ($page) => $page->where('exportRows.0.actual', 2)->where('exportRows.0.gap', -1));
     }
 
-    public function test_fc_preselection_keeps_its_existing_first_reviewer_approval_before_parallel_scoring(): void
+    public function test_faculty_round_rejects_fc_topic_preselection_before_parallel_scoring(): void
     {
         [$round, $director, $competency, $reviewers, , $admin, $payload] = $this->fixture();
         DB::table('competency_types')->where('id', DB::table('competencies')->where('id', $competency)->value('competency_type_id'))->update(['code' => 'FC']);
@@ -390,14 +390,22 @@ class DirectorParallelHttpTest extends TestCase
             'position_id' => DB::table('position_competencies')->where('competency_id', $competency)->value('position_id'),
             'position_title_id' => $director->position_title_id, 'required_fc_count' => 1, 'created_at' => now(), 'updated_at' => now()]);
         $this->actingAs($admin)->putJson(route('admin.director-parallel.update', $director->id), $payload)->assertOk();
-        $this->actingAs($director)->post(route('employee.fc-topic-selection.submit'), ['competency_ids' => [$competency]])->assertSessionHasNoErrors();
-        $selection = DB::table('fc_topic_selections')->where('user_id', $director->id)->first();
-        $this->assertSame($reviewers[0]->id, (int) $selection->submitted_to);
-        $this->actingAs($reviewers[0])->get('/dashboard')->assertOk()->assertInertia(fn ($page) => $page
-            ->where('fcTopicApprovalModule.enabled', true)->has('fcTopicApprovalModule.items', 1));
-        $this->post(route('fc-topic-selections.approve'), ['selection_id' => $selection->id])->assertSessionHasNoErrors();
+        $this->actingAs($director)->post(route('employee.fc-topic-selection.submit'), ['competency_ids' => [$competency]])
+            ->assertSessionHasErrors('competency_ids');
+        $this->assertDatabaseCount('fc_topic_selections', 0);
         $this->actingAs($director)->post(route('assessments.save'), ['competency_id' => $competency, 'score' => 0, 'checked_indicators' => []])->assertSessionHasNoErrors();
         $this->actingAs($reviewers[0])->getJson(route('director-parallel.inbox'))->assertOk()->assertJsonCount(1, 'items');
+    }
+
+    public function test_approval_hub_accepts_a_round_filter(): void
+    {
+        [$round, , , $reviewers] = $this->fixture();
+
+        $this->actingAs($reviewers[0])->get('/dashboard?round='.$round)
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->where('reviewRoundId', $round)
+                ->has('reviewRounds'));
     }
 
     public function test_hr_assigned_director_can_assess_fc_without_topic_selection(): void
