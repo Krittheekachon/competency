@@ -107,12 +107,7 @@ const parallelAssessmentModule = computed(() => refreshedParallelInbox.value || 
 watch(() => page.props.assessmentApprovalModule?.directorParallel, () => { refreshedParallelInbox.value = null; });
 const assessmentPendingPeopleCount = computed(() => supervisorPendingRows.value.length);
 const assessmentResultQueueCount = computed(() => assessmentPendingPeopleCount.value);
-const assessmentQueueEmpty = computed(() => (fcTopicApprovalModule.value.items?.length || 0) + assessmentResultQueueCount.value === 0);
-const assessmentQueueLabel = computed(() => {
-    const actionable = (fcTopicApprovalModule.value.items?.length || 0) + assessmentPendingPeopleCount.value;
-    if (assessmentQueueEmpty.value) return 'ไม่มีงานรอดำเนินการ';
-    return `มี ${actionable} รายการรอดำเนินการ`;
-});
+
 const idpReviewModule = computed(() => page.props.idpReviewModule || { enabled: false, assignmentCount: 0 });
 const assessmentHubTab = ref(initialAssessmentHubTab(fcTopicApprovalModule.value.enabled));
 const currentRoleData = computed(() => ROLES_CONFIG[authRoleKey.value] || ROLES_CONFIG.dept_head || ROLES_CONFIG.supervisor);
