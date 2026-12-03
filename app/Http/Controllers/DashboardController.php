@@ -241,6 +241,7 @@ class DashboardController extends Controller
                 'organizationChart' => app(\App\Services\OrganizationChartService::class)->payload(),
                 'organizationReviewerDefaults' => app(\App\Services\OrganizationReviewerDefaults::class)->payload(),
                 'roles' => $this->rolesPayload(),
+                'employmentTypes' => $this->employmentTypesPayload(),
                 'reviewerChainTemplates' => $this->reviewerTemplateResolver->payload(),
                 'competencyTypes' => $competencyTypes,
                 'competencies' => $competencies,
@@ -709,6 +710,7 @@ class DashboardController extends Controller
                 'assessment_rounds.assessment_method',
                 'assessment_rounds.assessment_method_version',
                 'assessment_rounds.topic_assignment_mode',
+                'assessment_rounds.competency_assignment_mode',
                 'assessment_rounds.expected_level_mode',
                 'assessment_rounds.expected_level_fixed',
                 'assessment_rounds.self_assess_start',
@@ -730,6 +732,9 @@ class DashboardController extends Controller
                 'assessmentMethodVersion' => (int) $round->assessment_method_version,
                 'topicAssignmentMode' => $round->topic_assignment_mode,
                 'topicAssignmentLocked' => $this->fcSelectionRules->topicAssignmentLocked((int) $round->id),
+                'competencyAssignmentMode' => $round->competency_assignment_mode ?? 'position',
+                'competencyAssignmentLocked' => $round->self_assess_start !== null
+                    && now()->startOfDay()->greaterThanOrEqualTo(\Carbon\Carbon::parse($round->self_assess_start)->startOfDay()),
                 'assessmentMethodLabel' => AssessmentMethodResolver::label($round->assessment_method),
                 'expectedLevelMode' => $round->expected_level_mode,
                 'expectedLevelFixed' => $round->expected_level_fixed === null ? null : (int) $round->expected_level_fixed,
@@ -814,6 +819,10 @@ class DashboardController extends Controller
             'position_id' => $user->position_id,
             'position_title_id' => $this->positionTitles->forUser($user),
             'level_id' => $user->level_id,
+            'employmentTypeId' => $user->employment_type_id ? (int) $user->employment_type_id : null,
+            'employmentTypeName' => $user->employment_type_id
+                ? DB::table('employment_types')->where('id', $user->employment_type_id)->value('name_th')
+                : null,
             'r' => $roleKey,
             'reviewer_template_id' => $user->reviewer_template_id,
             'idp_reviewer_template_id' => $user->idp_reviewer_template_id ?? null,
@@ -1598,6 +1607,21 @@ class DashboardController extends Controller
                 ->map(fn ($items) => $items->pluck('competency_id')->values()))
             ->all();
 
+        $structure['employmentTypes'] = $this->schemaHasTable('employment_types')
+            ? DB::table('employment_types')->where('is_active', true)
+                ->orderBy('sort_order')->orderBy('name_th')
+                ->get(['id', 'key', 'name_th', 'name_en'])->all()
+            : [];
+
+        $structure['employmentTypeCompetencies'] = $this->schemaHasTable('employment_type_competencies')
+            ? DB::table('employment_type_competencies')
+                ->select('assessment_round_id', 'employment_type_id', 'competency_id')
+                ->get()
+                ->groupBy('assessment_round_id')
+                ->map(fn ($roundRows) => $roundRows->groupBy('employment_type_id')
+                    ->map(fn ($items) => $items->pluck('competency_id')->values()))
+                ->all()
+            : [];
         $structure['positionFcSelectionRules'] = $this->schemaHasTable('position_fc_selection_rules')
             ? DB::table('position_fc_selection_rules')
                 ->select('assessment_round_id', 'position_id', 'position_title_id', 'required_fc_count')
@@ -1784,6 +1808,27 @@ class DashboardController extends Controller
                 )
                 ->get();
 
+        $employmentTypes = app(\App\Services\EmploymentTypeCompetencyResolver::class);
+        if ($activeRoundId) {
+            $typeIds = $employmentTypes->competencyIds($user, (int) $activeRoundId);
+            if ($typeIds->isNotEmpty()) {
+                $positionRows = DB::table('employment_type_competencies')
+                    ->join('competencies', 'employment_type_competencies.competency_id', '=', 'competencies.id')
+                    ->leftJoin('competency_types', 'competencies.competency_type_id', '=', 'competency_types.id')
+                    ->where('employment_type_competencies.assessment_round_id', $activeRoundId)
+                    ->whereIn('employment_type_competencies.competency_id', $typeIds)
+                    ->select(
+                        'competencies.id',
+                        'competencies.competency_type_id',
+                        DB::raw(Competency::DISPLAY_CODE_SQL.' as code'),
+                        'competencies.name',
+                        'competencies.detail',
+                        'competency_types.code as type_code',
+                        DB::raw('NULL as expected_level')
+                    )
+                    ->get();
+            }
+        }
         $fcSelection = $this->fcTopicSelectionPayloadForUser($user);
         $selectedApprovedFcIds = collect($fcSelection['selectedCompetencyIds'] ?? [])
             ->map(fn ($id) => (int) $id)
@@ -3601,6 +3646,23 @@ class DashboardController extends Controller
     /**
      * Round shown as "current" on self-service result pages: the active round, else the latest one.
      */
+    private function employmentTypesPayload(): array
+    {
+        if (! $this->schemaHasTable('employment_types')) {
+            return [];
+        }
+
+        return DB::table('employment_types')
+            ->orderBy('sort_order')->orderBy('name_th')
+            ->get(['id', 'key', 'name_th', 'name_en', 'is_active'])
+            ->map(fn (object $type): array => [
+                'id' => (int) $type->id,
+                'key' => $type->key,
+                'name_th' => $type->name_th,
+                'name_en' => $type->name_en,
+                'isActive' => (bool) $type->is_active,
+            ])->all();
+    }
     private function resolveReviewRoundId(Request $request): ?int
     {
         $requested = (int) $request->integer('round');

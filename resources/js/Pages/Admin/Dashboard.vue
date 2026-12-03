@@ -122,6 +122,7 @@ const userForm = ref({
     unit: '',
     p: '',
     l: '',
+    employment_type_id: '',
     r: 'employee',
     reviewer_template_id: '',
     idp_reviewer_template_id: '',
@@ -709,6 +710,10 @@ const userWorkflowIssues = computed(() => {
     }
     if (!effectiveIdpReviewerIds.value.length) {
         issues.push('ยังไม่ได้กำหนดลำดับ IDP');
+    }
+
+    if (!userForm.value.employment_type_id) {
+        issues.push('ยังไม่ได้ระบุประเภทพนักงาน');
     }
 
     return issues;
@@ -1517,6 +1522,7 @@ const resetUserForm = (data = null) => {
         unit: initialIsSupportWorkline && initialSupportJobIsValid && initialSupportUnitIsValid ? initialSupportUnit : '',
         p: initialIsSupportWorkline && !initialSupportJobIsValid ? '' : data?.p || '',
         l: initialIsSupportWorkline && !initialSupportJobIsValid ? '' : data?.l || '',
+        employment_type_id: data?.employment_type_id || '',
         r: initialRole,
         reviewer_template_id: data?.reviewer_template_id || '',
         idp_reviewer_template_id: data?.idp_reviewer_template_id || '',
@@ -1628,6 +1634,22 @@ const updateUserStatus = (targetUser, callbacks = {}) => {
         },
         onFinish: () => callbacks.onFinish?.(),
     });
+};
+
+const onEmploymentTypeChange = (value) => {
+    if (value === '__new') {
+        const name = window.prompt('ชื่อประเภทพนักงานใหม่');
+        if (!name || !name.trim()) return;
+
+        router.post(route('admin.employment-types.store'), { name_th: name.trim() }, {
+            preserveScroll: true,
+            onSuccess: () => router.reload({ only: ['employmentTypes', 'users'] }),
+        });
+
+        return;
+    }
+
+    userForm.value.employment_type_id = value === '' ? '' : Number(value);
 };
 
 const saveUser = () => {
@@ -2232,6 +2254,26 @@ const logout = () => router.post(route('logout'));
                             </option>
                             <option v-for="unit in unitOptions" :key="unit" :value="unit">{{ unit }}</option>
                         </select>
+                    </div>
+                </div>
+
+                <div class="modal-grid">
+                    <div class="fg">
+                        <label class="lbl">ประเภทพนักงาน</label>
+                        <select
+                            :value="userForm.employment_type_id"
+                            class="sel modal-input"
+                            @change="onEmploymentTypeChange($event.target.value)"
+                        >
+                            <option value="">— เลือกประเภทพนักงาน —</option>
+                            <option v-for="type in (page.props.employmentTypes || [])" :key="type.id" :value="type.id">
+                                {{ type.name_th }}
+                            </option>
+                            <option value="__new">＋ เพิ่มประเภทพนักงาน…</option>
+                        </select>
+                        <div v-if="!userForm.employment_type_id" class="modal-help warning">
+                            ยังไม่ได้ระบุประเภทพนักงาน กรุณาเลือกก่อนบันทึก
+                        </div>
                     </div>
                 </div>
 

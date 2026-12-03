@@ -65,6 +65,13 @@ const props = defineProps({
     positionCompetencies: {
         type: Object,
         default: () => ({}),
+    },    employmentTypes: {
+        type: Array,
+        default: () => [],
+    },
+    employmentTypeCompetencies: {
+        type: Object,
+        default: () => ({}),
     },
     positionFcSelectionRules: {
         type: Object,
@@ -117,6 +124,8 @@ const activeModal = ref('');
 const selectedWorkline = ref('');
 const selectedOrgScope = ref('');
 const selectedPosition = ref('');
+const selectedEmploymentTypeId = ref(null);
+const overrideTypeId = ref(null);
 const selectedConfigRoundId = ref(null);
 const dictionarySearch = ref('');
 const dictionaryType = ref('all');
@@ -282,6 +291,10 @@ const worklineOptions = computed(() => props.worklines || []);
 
 const isSupportWorkline = computed(() => worklineKind(selectedWorkline.value) === 'สนับสนุน');
 const isManagementWorkline = computed(() => ['บริหาร', 'สายบริหาร', 'สายงานบริหาร'].includes(String(selectedWorkline.value || '').replace(/\s+/g, '')));
+// Academic department heads are assessed on MC even though their workline is academic.
+const canUseMc = computed(() => isManagementWorkline.value
+    || String(selectedPosition.value || '').includes('หัวหน้าภาควิชา')
+    || String(currentWorklineTitle.value?.name || '').includes('หัวหน้าภาควิชา'));
 const worklineTitles = computed(() => worklinePositionTitles(props.positionTitles, selectedWorkline.value));
 const organizationScopes = computed(() => positionScopes(props, selectedWorkline.value));
 const selectedScope = computed(() => organizationScopes.value.find((scope) => scope.key === selectedOrgScope.value) || null);
@@ -301,17 +314,42 @@ const visiblePositionIds = computed(() => new Set(worklineOptions.value.flatMap(
 )));
 const selectedConfigRound = computed(() => (props.assessmentRounds || [])
     .find((round) => Number(round.id) === Number(selectedConfigRoundId.value)) || null);
+// Editable through the first day of self-assessment; locked afterwards (or once the round is closed).
+const roundConfigLocked = computed(() => {
+    const round = selectedConfigRound.value;
+    if (! round) return false;
+    if (round.isClosed) return true;
+    if (! round.selfAssessStart) return false;
+    const start = new Date(String(round.selfAssessStart).slice(0, 10) + 'T00:00:00');
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    return start < today;
+});
 const importSourceRounds = computed(() => (props.assessmentRounds || [])
     .filter((round) => Number(round.id) !== Number(selectedConfigRoundId.value))
     .sort((left, right) => Number(right.year) - Number(left.year) || Number(right.id) - Number(left.id)));
 const positionCompetenciesForRound = computed(() => props.positionCompetencies?.[selectedConfigRoundId.value] || {});
+const selectedRoundMode = computed(() => selectedConfigRound.value?.competencyAssignmentMode || 'position');
+const employmentTypes = computed(() => props.employmentTypes || []);
+const selectedEmploymentType = computed(() => employmentTypes.value.find(type => Number(type.id) === Number(overrideTypeId.value)) || null);
+const employmentTypeCompetenciesForRound = computed(() => props.employmentTypeCompetencies?.[selectedConfigRoundId.value] || {});
+const employmentTypeCompetencyCount = (typeId) => (employmentTypeCompetenciesForRound.value?.[typeId] || []).length;
+const changeAssignmentMode = (event) => {
+    if (!selectedConfigRoundId.value) return;
+    router.put(route('hr.competency-assignment-mode.update'), {
+        assessment_round_id: selectedConfigRoundId.value,
+        competency_assignment_mode: event.target.value,
+    }, { preserveScroll: true });
+};
 const positionFcRulesForRound = computed(() => props.positionFcSelectionRules?.[selectedConfigRoundId.value] || {});
 const allPositionCount = computed(() => visiblePositionIds.value.size);
 const configuredPositionCount = computed(() => Object.entries(positionCompetenciesForRound.value)
     .filter(([positionId, items]) => visiblePositionIds.value.has(Number(positionId)) && items.length)
     .length);
 const unconfiguredPositionCount = computed(() => Math.max(allPositionCount.value - configuredPositionCount.value, 0));
-const positionLabel = computed(() => selectedPosition.value || 'ยังไม่มีข้อมูลตำแหน่ง/ระดับตำแหน่ง');
+const positionLabel = computed(() => overrideTypeId.value
+    ? (selectedEmploymentType.value?.name_th || 'ประเภทพนักงาน')
+    : (selectedPosition.value || 'ยังไม่มีข้อมูลตำแหน่ง/ระดับตำแหน่ง'));
 const organizationScopeLabel = computed(() => selectedScope.value?.label || (isSupportWorkline.value ? 'ยังไม่มีข้อมูลหน่วย' : 'ยังไม่มีข้อมูลภาควิชา/หน่วยงาน'));
 const currentPosition = computed(() => scopedPosition(
     props.positionLookup, selectedWorkline.value, selectedScope.value, selectedPosition.value,
@@ -322,6 +360,9 @@ const currentWorklineTitle = computed(() => (selectedOrgScope.value === WORKLINE
     ? worklineTitles.value.find((title) => title.name === selectedPosition.value) || null
     : null));
 const currentTarget = computed(() => {
+    if (overrideTypeId.value) {
+        return { key: 'type:' + overrideTypeId.value, payload: { employment_type_id: overrideTypeId.value } };
+    }
     if (currentWorklineTitle.value) {
         return { key: `title:${currentWorklineTitle.value.id}`, payload: { position_title_id: currentWorklineTitle.value.id } };
     }
@@ -348,14 +389,19 @@ const roundCompetencyItems = computed(() => competencyItems.value.filter(item =>
 const competencyTypes = computed(() => {
     return [...new Set(['CC', 'MC', 'FC', ...roundCompetencyItems.value.map((item) => competencyCategory(item.t)).filter(Boolean)])];
 });
-const assignedCompetencyIds = computed(() => new Set(positionCompetenciesForRound.value?.[currentTarget.value?.key] || []));
+const assignedCompetencyIds = computed(() => {
+    const source = overrideTypeId.value
+        ? employmentTypeCompetenciesForRound.value?.[overrideTypeId.value]
+        : positionCompetenciesForRound.value?.[currentTarget.value?.key];
+    return new Set(source || []);
+});
 const assignedCompetencies = computed(() => {
     return competencyItems.value.filter((item) => assignedCompetencyIds.value.has(item.id));
 });
 const assignedCompetencyGroups = computed(() => {
     const categoryOf = (item) => String(item.t || '').startsWith('FC') ? 'FC' : String(item.t || '');
     const types = ['CC', 'MC', 'FC', ...new Set(assignedCompetencies.value.map(categoryOf).filter((type) => !['CC', 'MC', 'FC'].includes(type)))];
-    return types.filter((type) => type !== 'MC' || isManagementWorkline.value).map((type) => ({
+    return types.filter((type) => type !== 'MC' || canUseMc.value).map((type) => ({
         type,
         items: assignedCompetencies.value.filter((item) => categoryOf(item) === type),
     }));
@@ -368,7 +414,7 @@ const assignedCoreCompetencyCount = computed(() => assignedCompetencies.value.fi
 const assignedFcCompetencyCount = computed(() => assignedCompetencies.value.filter((item) => String(item.t || '').startsWith('FC')).length);
 const assignedManagerialCompetencyCount = computed(() => assignedCompetencies.value.filter((item) => item.t === 'MC').length);
 const requiredFcCount = ref(0);
-const savedRequiredFcCount = computed(() => Number(positionFcRulesForRound.value?.[currentTarget.value?.key] || 0));
+const savedRequiredFcCount = computed(() => overrideTypeId.value ? 0 : Number(positionFcRulesForRound.value?.[currentTarget.value?.key] || 0));
 const normalizedRequiredFcCount = computed(() => Number(requiredFcCount.value || 0));
 const fcSelectionRuleError = computed(() => {
     if (!selectedConfigRoundId.value || !currentTarget.value) return '';
@@ -599,8 +645,8 @@ const deleteCatalog = (item) => {
 };
 
 const addCompetency = (item) => {
-    if (competencyCategory(item.t) === 'MC' && !isManagementWorkline.value) return;
-    if (isUpdatingCompetencies.value || !selectedConfigRoundId.value || !currentTarget.value || assignedCompetencyIds.value.has(item.id)) return;
+    if (competencyCategory(item.t) === 'MC' && !canUseMc.value) return;
+    if (roundConfigLocked.value || isUpdatingCompetencies.value || !selectedConfigRoundId.value || !currentTarget.value || assignedCompetencyIds.value.has(item.id)) return;
     const context = `${currentTarget.value.key}:${selectedConfigRoundId.value}`;
     isUpdatingCompetencies.value = true;
 
@@ -620,7 +666,7 @@ const addCompetency = (item) => {
 };
 
 const addAllCoreCompetencies = () => {
-    if (isUpdatingCompetencies.value || !selectedConfigRoundId.value || !currentTarget.value || !availableCoreCompetencies.value.length) return;
+    if (roundConfigLocked.value || isUpdatingCompetencies.value || !selectedConfigRoundId.value || !currentTarget.value || !availableCoreCompetencies.value.length) return;
     const ids = availableCoreCompetencies.value.map((item) => item.id);
     if (!window.confirm(`จะเพิ่มอีก ${ids.length} รายการที่ยังไม่ได้เพิ่ม ยืนยัน?`)) return;
     const context = `${currentTarget.value.key}:${selectedConfigRoundId.value}`;
@@ -642,7 +688,7 @@ const addAllCoreCompetencies = () => {
 };
 
 const removeCompetency = (itemId) => {
-    if (isUpdatingCompetencies.value || !selectedConfigRoundId.value || !currentTarget.value) return;
+    if (roundConfigLocked.value || isUpdatingCompetencies.value || !selectedConfigRoundId.value || !currentTarget.value) return;
     const item = assignedCompetencies.value.find((competency) => competency.id === itemId);
     if (!item || !window.confirm(`นำสมรรถนะ “${item.n}” ออกจากชุดของตำแหน่ง “${positionLabel.value}”?`)) return;
     isUpdatingCompetencies.value = true;
@@ -916,6 +962,26 @@ const formatWeight = (weight) => {
                     </div>
                     <div class="position-scope mb14">
                         <div class="position-workline">
+                            <div class="position-scope-label filter-step-label">ตั้งค่าเฉพาะประเภทพนักงาน</div>
+                            <div v-if="employmentTypes.length" class="position-segments">
+                                <button
+                                    v-for="type in employmentTypes"
+                                    :key="type.id"
+                                    type="button"
+                                    :class="{ active: Number(overrideTypeId) === Number(type.id) }"
+                                    @click="overrideTypeId = Number(overrideTypeId) === Number(type.id) ? null : type.id"
+                                >
+                                    {{ type.name_th }}
+                                    <b class="type-count">{{ employmentTypeCompetencyCount(type.id) }}</b>
+                                </button>
+                            </div>
+                            <div v-if="overrideTypeId" class="position-warning">
+                                กำลังตั้งค่าเฉพาะประเภทนี้ — คนประเภทอื่นยังใช้ค่าตามตำแหน่ง/หน่วยงานเหมือนเดิม
+                            </div>
+                        </div>
+                    </div>
+                    <div class="position-scope mb14">
+                        <div class="position-workline">
                             <div class="position-scope-label filter-step-label">สายงาน</div>
                             <div v-if="worklineOptions.length" class="position-segments">
                                 <button
@@ -930,7 +996,7 @@ const formatWeight = (weight) => {
                             </div>
                             <div v-else class="position-empty-inline">ยังไม่มีสายงาน</div>
                         </div>
-                        <div class="position-picker">
+                        <div v-if="!overrideTypeId" class="position-picker">
                             <div class="fg mb0">
                                 <label class="lbl filter-step-label">{{ isSupportWorkline ? 'หน่วยงาน' : isManagementWorkline ? 'ขอบเขตตำแหน่ง' : 'ภาควิชา/หน่วยงาน' }}</label>
                                 <select v-model="selectedOrgScope" class="sel" @change="changeOrganizationScope">
@@ -974,11 +1040,11 @@ const formatWeight = (weight) => {
                                 </div>
                             </div>
                         </div>
-                        <div v-if="selectedRoundMethod === 'faculty'" class="position-card fc-rule-note">
+                        <div v-if="!overrideTypeId && selectedRoundMethod === 'faculty'" class="position-card fc-rule-note">
                             <h3>การเลือก FC</h3>
                             <p class="position-card-sub">รอบรูปแบบคณะไม่ต้องเลือกหัวข้อ FC บุคลากรจะประเมิน FC ทุกข้อที่ผูกกับตำแหน่งนี้{{ assignedFcCompetencyCount ? ` (${assignedFcCompetencyCount} ข้อ)` : '' }} ไม่ต้องรอหัวหน้าอนุมัติหัวข้อ</p>
                         </div>
-                        <div v-else class="position-card fc-rule-card fc-animated-section">
+                        <div v-else-if="!overrideTypeId" class="position-card fc-rule-card fc-animated-section">
                             <header class="fc-animated-head">
                                 <div class="fc-title-line">
                                     <h3>กำหนดจำนวน FC ที่ต้องเลือก <small>(จาก FC {{ assignedFcCompetencyCount }} ข้อ)</small></h3>
@@ -1020,6 +1086,15 @@ const formatWeight = (weight) => {
                         </div>
                     </div>
                     </div>
+                    <div v-if="roundConfigLocked" class="competency-lock-banner" role="status">
+                        รอบประเมินนี้เริ่มหรือปิดแล้ว จึงเพิ่ม/ลบสมรรถนะไม่ได้ — เลือกรอบที่ยังไม่เริ่ม หรือตั้งค่าให้เสร็จก่อนวันเริ่มประเมิน
+                    </div>
+                    <div v-else-if="page.props.errors?.competency_id || page.props.errors?.assessment_round_id" class="competency-lock-banner" role="alert">
+                        {{ page.props.errors.competency_id || page.props.errors.assessment_round_id }}
+                    </div>
+                    <div v-if="!currentTarget" class="competency-lock-banner" role="status">
+                        ยังไม่ได้เลือกเป้าหมาย — เลือกสายงาน/หน่วยงาน/ตำแหน่ง หรือกดปุ่มประเภทพนักงานก่อน จึงจะเพิ่มสมรรถนะได้
+                    </div>
                     <div class="position-layout competency-workspace">
                         <div class="competency-toast" role="status" aria-live="polite" aria-atomic="true"><span v-if="competencyFeedback">✓ {{ competencyFeedback }}</span></div>
                         <section class="position-panel assigned">
@@ -1029,12 +1104,13 @@ const formatWeight = (weight) => {
                                     <h2 class="assigned-position-name">{{ positionLabel }}</h2>
                                     <div class="assigned-position-scope">
                                         <span class="scope-chip">{{ selectedWorkline || 'ยังไม่มีสายงาน' }}</span>
-                                        <span class="scope-chip scope-chip-unit">{{ organizationScopeLabel }}</span>
+                                        <span v-if="overrideTypeId" class="scope-chip scope-chip-unit">ประเภทพนักงาน</span>
+                                        <span v-else class="scope-chip scope-chip-unit">{{ organizationScopeLabel }}</span>
                                     </div>
                                 </div>
                                 <button
                                     class="btn btn-t btn-sm"
-                                    :disabled="isUpdatingCompetencies || !selectedConfigRoundId || !currentTarget || !availableCoreCompetencies.length"
+                                    :disabled="roundConfigLocked || isUpdatingCompetencies || !selectedConfigRoundId || !currentTarget || !availableCoreCompetencies.length"
                                     type="button"
                                     @click="addAllCoreCompetencies"
                                 >
@@ -1069,7 +1145,7 @@ const formatWeight = (weight) => {
                                                 </td>
                                                 <td><div class="assigned-actions">
                                                     <button class="btn btn-s btn-sm" type="button" :aria-label="`รายละเอียด ${item.n}`" @click="openCompetencyDetail(item)">รายละเอียด</button>
-                                                    <button class="btn btn-sm btn-danger-soft" type="button" :disabled="isUpdatingCompetencies" :aria-label="`ลบ ${item.n} ออกจากตำแหน่ง`" @click="removeCompetency(item.id)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg>ลบ</button>
+                                                    <button class="btn btn-sm btn-danger-soft" type="button" :disabled="roundConfigLocked || isUpdatingCompetencies" :aria-label="`ลบ ${item.n} ออกจากตำแหน่ง`" @click="removeCompetency(item.id)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg>ลบ</button>
                                                 </div></td>
                                             </tr>
                                         </tbody>
@@ -1121,12 +1197,12 @@ const formatWeight = (weight) => {
                                     </div>
                                     <div v-if="assignedCompetencyIds.has(item.id)" class="added-control" tabindex="0">
                                         <span class="badge-added"><span aria-hidden="true">✓</span> เพิ่มแล้ว</span>
-                                        <button class="added-remove" type="button" :disabled="isUpdatingCompetencies" :aria-label="`เอา ${item.n} ออกจากชุด`" @click="removeCompetency(item.id)">เอาออก</button>
+                                        <button class="added-remove" type="button" :disabled="roundConfigLocked || isUpdatingCompetencies" :aria-label="`เอา ${item.n} ออกจากชุด`" @click="removeCompetency(item.id)">เอาออก</button>
                                     </div>
-                                    <span v-else-if="competencyCategory(item.t) === 'MC' && !isManagementWorkline" class="mc-workline-restriction">เฉพาะสายบริหาร</span>
+                                    <span v-else-if="competencyCategory(item.t) === 'MC' && !canUseMc" class="mc-workline-restriction">เฉพาะสายบริหาร</span>
                                     <button v-else
                                         class="btn btn-p btn-sm"
-                                        :disabled="isUpdatingCompetencies || !selectedConfigRoundId || !currentTarget"
+                                        :disabled="roundConfigLocked || isUpdatingCompetencies || !selectedConfigRoundId || !currentTarget"
                                         type="button"
                                         @click="addCompetency(item)"
                                     >
@@ -3364,4 +3440,6 @@ const formatWeight = (weight) => {
 }
 @media (prefers-reduced-motion: reduce) { .position-setup-top .fc-primary, .position-setup-top .fc-secondary, .position-setup-top .has-secondary .fc-secondary, .position-setup-top .fc-display-card { transition: none !important; } }
 .competency-workspace .mc-workline-restriction { font-size: 13px; color: #5f6673; white-space: nowrap; }
+.position-segments button .type-count { display: inline-grid; place-items: center; min-width: 20px; margin-left: 6px; padding: 0 6px; border-radius: 999px; background: rgba(0, 0, 0, .06); font-size: 11px; font-weight: 600; }
+.competency-lock-banner { margin: 0 0 14px; padding: 12px 14px; border: 1px solid #fcd34d; border-radius: 10px; background: #fffbeb; color: #92400e; font-size: 13px; line-height: 1.6; }
 </style>

@@ -10,6 +10,7 @@ use App\Services\PositionTitleResolver;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 class PositionCompetencyController extends Controller
@@ -25,9 +26,10 @@ class PositionCompetencyController extends Controller
     public function store(Request $request): RedirectResponse
     {
         $data = $request->validate([
-            'position_id' => ['nullable', 'integer', 'exists:positions,id', 'required_without:position_title_id'],
+            'position_id' => ['nullable', 'integer', 'exists:positions,id', 'required_without_all:position_title_id,employment_type_id'],
             // A workline-level position (e.g. dean) has no position row, so it is bound by its title.
-            'position_title_id' => ['nullable', 'integer', 'exists:position_titles,id', 'required_without:position_id'],
+            'position_title_id' => ['nullable', 'integer', 'exists:position_titles,id', 'required_without_all:position_id,employment_type_id'],
+            'employment_type_id' => ['nullable', 'integer', 'exists:employment_types,id', 'required_without_all:position_id,position_title_id'],
             'assessment_round_id' => ['required', 'integer', 'exists:assessment_rounds,id'],
             'competency_id' => ['nullable', 'integer', 'exists:competencies,id'],
             'competency_ids' => ['nullable', 'array'],
@@ -54,6 +56,21 @@ class PositionCompetencyController extends Controller
             ]);
         }
 
+        if (! empty($data['employment_type_id'])) {
+            $this->assertRoundEditable($roundId);
+
+            $now = now();
+            DB::table('employment_type_competencies')->insertOrIgnore($competencyIds->map(fn (int $competencyId): array => [
+                'assessment_round_id' => $roundId,
+                'employment_type_id' => (int) $data['employment_type_id'],
+                'competency_id' => $competencyId,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ])->all());
+            $this->syncUsersForEmploymentType((int) $data['employment_type_id']);
+
+            return back()->with('success', 'ผูกสมรรถนะกับประเภทพนักงานเรียบร้อยแล้ว');
+        }
         $now = now();
         $byTitle = empty($data['position_id']);
         $positionTitleId = $byTitle
@@ -80,11 +97,23 @@ class PositionCompetencyController extends Controller
     public function destroy(Request $request): RedirectResponse
     {
         $data = $request->validate([
-            'position_id' => ['nullable', 'integer', 'exists:positions,id', 'required_without:position_title_id'],
-            'position_title_id' => ['nullable', 'integer', 'exists:position_titles,id', 'required_without:position_id'],
+            'position_id' => ['nullable', 'integer', 'exists:positions,id', 'required_without_all:position_title_id,employment_type_id'],
+            'position_title_id' => ['nullable', 'integer', 'exists:position_titles,id', 'required_without_all:position_id,employment_type_id'],
+            'employment_type_id' => ['nullable', 'integer', 'exists:employment_types,id', 'required_without_all:position_id,position_title_id'],
             'assessment_round_id' => ['required', 'integer', 'exists:assessment_rounds,id'],
             'competency_id' => ['required', 'integer', 'exists:competencies,id'],
         ]);
+
+        if (! empty($data['employment_type_id'])) {
+            DB::table('employment_type_competencies')
+                ->where('assessment_round_id', $data['assessment_round_id'])
+                ->where('employment_type_id', $data['employment_type_id'])
+                ->where('competency_id', $data['competency_id'])
+                ->delete();
+            $this->syncUsersForEmploymentType((int) $data['employment_type_id']);
+
+            return back()->with('success', 'ลบสมรรถนะออกจากประเภทพนักงานเรียบร้อยแล้ว');
+        }
 
         $byTitle = empty($data['position_id']);
         $positionTitleId = $byTitle
@@ -102,6 +131,44 @@ class PositionCompetencyController extends Controller
         return back()->with('success', 'ลบสมรรถนะออกจากตำแหน่งเรียบร้อยแล้ว');
     }
 
+    public function updateAssignmentMode(Request $request): RedirectResponse
+    {
+        $data = $request->validate([
+            'assessment_round_id' => ['required', 'integer', 'exists:assessment_rounds,id'],
+            'competency_assignment_mode' => ['required', 'string', Rule::in(['position', 'employment_type'])],
+        ]);
+
+        $this->assertRoundEditable((int) $data['assessment_round_id']);
+
+        DB::table('assessment_rounds')->where('id', $data['assessment_round_id'])->update([
+            'competency_assignment_mode' => $data['competency_assignment_mode'],
+            'updated_at' => now(),
+        ]);
+
+        return back()->with('success', 'เปลี่ยนรูปแบบการกำหนดสมรรถนะของรอบเรียบร้อยแล้ว');
+    }
+    private function assertRoundEditable(int $roundId): void
+    {
+        $start = DB::table('assessment_rounds')->where('id', $roundId)->value('self_assess_start');
+
+        if ($start && now()->startOfDay()->greaterThan(\Carbon\Carbon::parse($start)->startOfDay())) {
+            throw ValidationException::withMessages([
+                'assessment_round_id' => 'รอบประเมินเริ่มแล้ว ไม่สามารถแก้ไขการกำหนดสมรรถนะได้',
+            ]);
+        }
+    }
+
+    private function syncUsersForEmploymentType(int $employmentTypeId): void
+    {
+        User::query()
+            ->where('employment_type_id', $employmentTypeId)
+            ->where('is_active', true)
+            ->chunkById(100, function ($users): void {
+                foreach ($users as $user) {
+                    $this->competencyAssessmentSync->syncUser($user);
+                }
+            });
+    }
     private function isFacultyRound(int $roundId): bool
     {
         return $this->assessmentMethods->isFaculty($roundId);

@@ -99,6 +99,15 @@ class ExpectedLevelResolver
                 ->map(fn ($id): int => (int) $id)
                 ->flip();
 
+        // Employment-type overrides are bound outside position_competencies; they still use the
+        // person's level expectation, so include them before deciding an expectation exists.
+        // put() keeps the competency id as the key; merge() would reindex numeric keys.
+        if ($roundId) {
+            $typeCompetencyIds = app(EmploymentTypeCompetencyResolver::class)->competencyIds($user, (int) $roundId);
+            foreach ($typeCompetencyIds as $typeCompetencyId) {
+                $assignedCompetencyIds->put((int) $typeCompetencyId, true);
+            }
+        }
         $expectedLevel = $this->fixedLevelCache !== null
             ? $this->fixedLevelCache
             : ($levelIds->isEmpty()

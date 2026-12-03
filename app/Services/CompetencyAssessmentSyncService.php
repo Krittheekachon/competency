@@ -109,6 +109,11 @@ class CompetencyAssessmentSyncService
         if (! $roundId) {
             return collect();
         }
+        // A configured employment type overrides the position mapping for that person only.
+        $typeCompetencyIds = app(\App\Services\EmploymentTypeCompetencyResolver::class)->competencyIds($user, (int) $roundId);
+        if ($typeCompetencyIds->isNotEmpty()) {
+            return $typeCompetencyIds;
+        }
 
         $positionTitleId = $this->positionTitles->forUser($user);
         $positionIds = $positionTitleId

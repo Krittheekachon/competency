@@ -184,6 +184,7 @@ class UserController extends Controller
             'idp_reviewer_ids.*' => ['nullable', 'integer', 'exists:users,id'],
             'idp_reviewer_template_id' => ['nullable', 'integer'],
             'act' => ['boolean'],
+            'employment_type_id' => ['nullable', 'integer', 'exists:employment_types,id'],
         ], [
             'ph.regex' => 'กรุณากรอกเบอร์โทรศัพท์ในรูปแบบ 0xx-xxx-xxxx',
         ]);
@@ -314,6 +315,9 @@ class UserController extends Controller
             'is_active' => $data['act'] ?? true,
         ];
 
+        if (Schema::hasColumn('users', 'employment_type_id') && array_key_exists('employment_type_id', $data)) {
+            $attributes['employment_type_id'] = $data['employment_type_id'] ?: null;
+        }
         if (Schema::hasColumn('users', 'idp_reviewer_template_id')) {
             $attributes['idp_reviewer_template_id'] = $data['idp_reviewer_template_id'] ?? null;
         }

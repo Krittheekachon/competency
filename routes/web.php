@@ -90,6 +90,7 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::put('/admin/users/{user}', [AdminUserController::class, 'update'])->name('admin.users.update');
         Route::patch('/admin/users/{user}/status', [AdminUserController::class, 'updateStatus'])->name('admin.users.status');
         Route::patch('/admin/users/{user}/sso-profile-review', [AdminSsoProfileReviewController::class, 'update'])->name('admin.users.sso-profile-review');
+        Route::post('/admin/employment-types', [\App\Http\Controllers\Admin\EmploymentTypeController::class, 'store'])->name('admin.employment-types.store');
         Route::post('/admin/reviewer-chain-templates', [AdminReviewerChainTemplateController::class, 'store'])->name('admin.reviewer-chain-templates.store');
         Route::patch('/admin/reviewer-chain-templates/{template}', [AdminReviewerChainTemplateController::class, 'update'])->name('admin.reviewer-chain-templates.update');
         Route::delete('/admin/reviewer-chain-templates/{template}', [AdminReviewerChainTemplateController::class, 'destroy'])->name('admin.reviewer-chain-templates.destroy');
@@ -182,6 +183,7 @@ Route::middleware(['auth', 'active'])->group(function () {
         ->name('idp-activities.review-detail');
     Route::middleware('role:hr')->group(function () {
         Route::post('/hr/position-competencies', [HrPositionCompetencyController::class, 'store'])->name('hr.position-competencies.store');
+    Route::put('/hr/competency-assignment-mode', [HrPositionCompetencyController::class, 'updateAssignmentMode'])->name('hr.competency-assignment-mode.update');
         Route::delete('/hr/position-competencies', [HrPositionCompetencyController::class, 'destroy'])->name('hr.position-competencies.destroy');
         Route::post('/hr/position-competencies/copy-round', [HrPositionCompetencyController::class, 'copyFromRound'])->name('hr.position-competencies.copy-round');
         Route::put('/hr/position-fc-selection-rules', [HrPositionCompetencyController::class, 'updateFcSelectionRule'])->name('hr.position-fc-selection-rules.update');

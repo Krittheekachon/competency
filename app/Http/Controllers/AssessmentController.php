@@ -498,6 +498,13 @@ class AssessmentController extends Controller
                 })
                 ->pluck('competency_id')->map(fn ($id): int => (int) $id)->all()
             : [];
+        $employmentTypes = app(\App\Services\EmploymentTypeCompetencyResolver::class);
+        if ($roundId) {
+            $typeIds = $employmentTypes->competencyIds($user, (int) $roundId);
+            if ($typeIds->isNotEmpty()) {
+                $competencyIds = $typeIds->all();
+            }
+        }
         $expectedLevels = $competencyIds === [] ? [] : $this->expectedLevelResolver->forUserCompetencies($user, $competencyIds);
         $competencies = collect($competencyIds)->map(fn (int $id): array => ['expectedLevel' => $expectedLevels[$id] ?? null])->all();
         $roundUser = clone $user;

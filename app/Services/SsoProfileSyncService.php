@@ -110,6 +110,7 @@ class SsoProfileSyncService
                     'sso_level_id' => $incomingStructuralProfile['levelId'],
                     'sso_level_name' => $incomingStructuralProfile['levelName'],
                     'sso_person_status' => $this->filledString($profile['personStatus'] ?? null) ?? $user->sso_person_status,
+            'employment_type_id' => $this->employmentTypeIdFor($this->filledString($profile['personStatus'] ?? null)) ?? $user->employment_type_id,
                     'sso_profile_fingerprint' => $fingerprint,
                     'sso_profile_synced_at' => now(),
                     'position_title_id' => $positionTitleId ?: $user->position_title_id,
@@ -395,6 +396,16 @@ class SsoProfileSyncService
         return null;
     }
 
+    private function employmentTypeIdFor(?string $status): ?int
+    {
+        if (! $status || ! Schema::hasTable('employment_types')) {
+            return null;
+        }
+
+        return DB::table('employment_types')
+            ->where(fn ($query) => $query->where('name_th', $status)->orWhere('key', $status))
+            ->value('id');
+    }
     private function filledString(mixed $value): ?string
     {
         if (! is_string($value) && ! is_int($value)) {

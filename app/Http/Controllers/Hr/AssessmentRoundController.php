@@ -31,6 +31,7 @@ class AssessmentRoundController extends Controller
                 ...$this->roundValues($data, false),
                 'assessment_method' => $method,
                 'topic_assignment_mode' => $data['topic_assignment_mode'] ?? FcSelectionRuleResolver::HR_ASSIGNED,
+                'competency_assignment_mode' => $data['competency_assignment_mode'] ?? 'position',
                 'assessment_method_version' => AssessmentMethodResolver::CURRENT_VERSIONS[$method],
                 ...$this->expectedLevelValues($data),
                 'snapshot_required' => true,
@@ -84,6 +85,7 @@ class AssessmentRoundController extends Controller
                 ...$this->roundValues($data, false),
                 ...$this->methodValues($round, $data['assessment_method'] ?? null),
                 ...$this->topicAssignmentValues($round, $data['topic_assignment_mode'] ?? null),
+                'competency_assignment_mode' => $data['competency_assignment_mode'] ?? DB::table('assessment_rounds')->where('id', $round)->value('competency_assignment_mode') ?? 'position',
                 ...$this->expectedLevelPolicyValues($round, $data),
                 'updated_at' => now(),
             ]);
@@ -184,6 +186,7 @@ class AssessmentRoundController extends Controller
             'copy_from_round_id' => ['nullable', 'integer', 'exists:assessment_rounds,id'],
             'assessment_method' => ['nullable', 'string', Rule::in(AssessmentMethodResolver::allowed())],
             'topic_assignment_mode' => ['nullable', 'string', Rule::in([FcSelectionRuleResolver::HR_ASSIGNED, FcSelectionRuleResolver::EMPLOYEE_CHOICE])],
+            'competency_assignment_mode' => ['nullable', 'string', Rule::in(['position', 'employment_type'])],
             'expected_level_mode' => ['nullable', 'string', Rule::in(['by_level', 'fixed'])],
             'expected_level_fixed' => ['nullable', 'integer', 'between:1,5', Rule::requiredIf(fn (): bool => $request->input('expected_level_mode') === 'fixed')],
         ], [
