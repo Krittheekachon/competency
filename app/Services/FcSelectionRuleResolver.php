@@ -14,6 +14,19 @@ use Illuminate\Support\Facades\DB;
  */
 class FcSelectionRuleResolver
 {
+    public const HR_ASSIGNED = 'hr_assigned';
+    public const EMPLOYEE_CHOICE = 'employee_choice';
+
+    /** A round stops accepting a different topic-assignment mode once people start working in it. */
+    public function topicAssignmentLocked(int $roundId): bool
+    {
+        return DB::table('user_round_profiles')->where('assessment_round_id', $roundId)->exists()
+            || DB::table('fc_topic_selections')->where('assessment_round_id', $roundId)->exists()
+            || DB::table('competency_gaps')->join('assessments', 'assessments.id', '=', 'competency_gaps.assessment_id')
+                ->where('assessments.assessment_round_id', $roundId)->exists()
+            || DB::table('assessments')->where('assessment_round_id', $roundId)
+                ->whereNotNull('self_submitted_at')->exists();
+    }
     public function __construct(
         private PositionTitleResolver $positionTitles,
         private SupportUnitResolver $supportUnits,
@@ -50,6 +63,8 @@ class FcSelectionRuleResolver
         }
 
         if (! $this->selectionApplies($roundId)) {
+            return $users->mapWithKeys(fn (object $user): array => [(int) $user->id => 0]);
+        }        if (DB::table('assessment_rounds')->where('id', $roundId)->value('topic_assignment_mode') === self::HR_ASSIGNED) {
             return $users->mapWithKeys(fn (object $user): array => [(int) $user->id => 0]);
         }
 
