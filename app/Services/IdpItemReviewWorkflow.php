@@ -26,6 +26,7 @@ class IdpItemReviewWorkflow
 
     public function firstStep(object $owner): int
     {
+        if (app(DirectorParallelIdpService::class)->configured($owner)) return 1;
         $step = $this->configuredSteps($owner)->first();
 
         if (! $step) {
@@ -65,6 +66,12 @@ class IdpItemReviewWorkflow
 
     public function assertCurrentReviewer(object $item, int $reviewerId): void
     {
+        $parallel = app(DirectorParallelIdpService::class);
+        $attempt = isset($item->id, $item->submission_version) ? $parallel->attempt('plan', (int) $item->id, (int) $item->submission_version) : null;
+        if ($attempt) {
+            $parallel->assertActor($attempt, \App\Models\User::findOrFail($reviewerId));
+            return;
+        }
         $step = (int) ($item->current_review_step ?? 0);
 
         if ($step < 1

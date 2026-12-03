@@ -2,13 +2,28 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { router } from '@inertiajs/vue3';
 import IdpActivityFormReadonly from '../../Components/IdpActivityFormReadonly.vue';
+import IdpMissingIndicators from '../Employee/IdpMissingIndicators.vue';
+import IdpActivityProgressReview from './IdpActivityProgressReview.vue';
 
 const props = defineProps({
     items: {
         type: Array,
         default: () => [],
     },
+    // IDP results waiting for this reviewer; they share the queue with plan approvals.
+    progressItems: {
+        type: Array,
+        default: () => [],
+    },
+    hideQueue: {
+        type: Boolean,
+        default: false,
+    },
 });
+const selectedResultId = ref(null);
+const pendingResults = computed(() => props.progressItems.filter((item) => item.canReview));
+const selectedResult = computed(() => pendingResults.value.find((item) => item.id === selectedResultId.value) || null);
+const queueTime = (value) => new Date(String(value || '').replace(' ', 'T')).getTime() || 0;
 
 const comments = ref({});
 const processingId = ref(null);
@@ -21,10 +36,10 @@ const selectedUserKey = ref(null);
 let previousBodyOverflow = '';
 const userKey = (item) => String(item.userId || item.userSso || item.userName);
 const approvalItems = computed(() => props.items);
-const visibleGroups = computed(() => {
+const allGroups = computed(() => {
     const groups = new Map();
 
-    approvalItems.value.filter((item) => item.canReview).forEach((item) => {
+    approvalItems.value.filter((item) => item.status && item.status !== 'draft').forEach((item) => {
         const key = userKey(item);
         if (!groups.has(key)) {
             groups.set(key, {
@@ -39,9 +54,12 @@ const visibleGroups = computed(() => {
         groups.get(key).items.push(item);
     });
 
-    return [...groups.values()].map((group) => ({ ...group, visibleItems: group.items }));
+    return [...groups.values()];
 });
-const selectedGroup = computed(() => visibleGroups.value.find((group) => group.key === selectedUserKey.value) || null);
+const visibleGroups = computed(() => allGroups.value
+    .map((group) => ({ ...group, visibleItems: group.items.filter((item) => item.canReview) }))
+    .filter((group) => group.visibleItems.length));
+const selectedGroup = computed(() => allGroups.value.find((group) => group.key === selectedUserKey.value) || null);
 const selectedItem = computed(() => selectedGroup.value?.items.find((item) => item.id === selectedId.value) || null);
 const selectedActivity = computed(() => {
     const activity = selectedItem.value?.activities.find((entry) => entry.id === selectedActivityId.value);
@@ -61,6 +79,51 @@ const statusTone = (item) => item.status === 'approved' ? 'success'
     : item.canReview ? 'pending'
     : /^review_step_/.test(item.status || '') ? 'info'
     : 'muted';
+const formatQueueDate = (value) => {
+    if (!value) return '—';
+    const date = new Date(String(value).replace(' ', 'T'));
+    if (Number.isNaN(date.getTime())) return value;
+    return date.toLocaleString('th-TH', { day: 'numeric', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' }) + ' น.';
+};
+const queueRows = computed(() => [
+    ...visibleGroups.value.map((group) => ({
+        key: `plan-${group.key}`,
+        kind: 'plan',
+        group,
+        userName: group.userName,
+        userPosition: group.userPosition || group.userDepartment,
+        submittedAt: group.visibleItems[group.visibleItems.length - 1]?.submittedAt,
+    })),
+    ...pendingResults.value.map((item) => ({
+        key: `result-${item.id}`,
+        kind: 'result',
+        item,
+        userName: item.userName,
+        userPosition: item.userPosition || item.userDepartment,
+        submittedAt: item.submittedAt,
+    })),
+].sort((a, b) => queueTime(a.submittedAt) - queueTime(b.submittedAt)));
+const sameUser = (item, userId) => String(item.userId) === String(userId);
+// Opens the faculty-style dialog for one person: pending plan first, then a pending result,
+// then a plan still in review (read-only). Returns false when the caller should use its own view.
+const pendingActionLabel = (userId) => {
+    if (approvalItems.value.some((item) => item.canReview && sameUser(item, userId))) return 'รอคุณอนุมัติแผน';
+    if (pendingResults.value.some((item) => sameUser(item, userId))) return 'รอคุณตรวจผล';
+    return '';
+};
+const openPerson = (userId) => {
+    const group = allGroups.value.find((entry) => entry.items.some((item) => sameUser(item, userId)));
+    const result = pendingResults.value.find((item) => sameUser(item, userId));
+    if (group?.items.some((item) => item.canReview)) { openEmployee(group); return true; }
+    if (result) { selectedResultId.value = result.id; return true; }
+    if (group && !group.items.every((item) => item.status === 'approved')) { openEmployee(group); return true; }
+    return false;
+};
+defineExpose({ openPerson, pendingActionLabel });
+const openQueueRow = (row) => {
+    if (row.kind === 'plan') openEmployee(row.group);
+    else selectedResultId.value = row.item.id;
+};
 const groupStatusMeta = (group) => {
     const items = Array.isArray(group?.items) ? group.items : [];
     if (items.length === 0 || items.every((item) => !item.status || item.status === 'draft')) {
@@ -113,9 +176,16 @@ const formatWeight = (value) => {
     return number.toLocaleString('th-TH', { maximumFractionDigits: 2 });
 };
 
+// A faculty-method plan is one item covering every failed competency; skip the item list and open it.
+const isFacultyPlanItem = (item) => Array.isArray(item?.planCompetencies) && item.planCompetencies.length > 0;
+const skipsItemList = (group) => group?.items?.length === 1 && isFacultyPlanItem(group.items[0]);
+// Methods the employee chose for one skill of a faculty plan (an activity may cover several skills).
+const methodsForSkill = (item, gapId) => (item?.activities || []).filter((activity) =>
+    (activity.formDetails?.behaviors || []).some((behavior) => Number(behavior.gapId) === Number(gapId)));
+const methodTypeLabel = (activity) => (activity.methodLabel || '').replace(/\s*Learning$/i, '') || 'อื่นๆ';
 const openEmployee = (group) => {
     selectedUserKey.value = group.key;
-    selectedId.value = null;
+    selectedId.value = skipsItemList(group) ? group.items[0].id : null;
     selectedActivityId.value = null;
 };
 
@@ -149,6 +219,10 @@ const openActivity = async (activityId) => {
 const backOneLevel = () => {
     if (selectedActivityId.value !== null) {
         selectedActivityId.value = null;
+        return;
+    }
+    if (skipsItemList(selectedGroup.value)) {
+        closeDetails();
         return;
     }
     selectedId.value = null;
@@ -213,44 +287,46 @@ const reject = (item) => {
 </script>
 
 <template>
-    <section class="approval-panel">
-        <header>
+    <section v-if="!hideQueue" class="approval-panel">
+        <header class="queue-summary">
             <div>
-                <h2>รอคุณอนุมัติแผน</h2>
-                <p>แผน IDP ที่มาถึงลำดับของคุณและสามารถตรวจอนุมัติได้ทันที</p>
+                <strong>รอคุณดำเนินการ</strong>
+                <small>อนุมัติแผนและตรวจผลการพัฒนา เรียงตามลำดับที่ส่งเข้ามา</small>
             </div>
-            <span>{{ visibleGroups.length }} คน</span>
+            <span>{{ queueRows.length }} รายการ</span>
         </header>
-
-        <div v-if="visibleGroups.length === 0" class="approval-empty">ยังไม่มีแผนสมรรถนะที่รอคุณอนุมัติ</div>
-
-        <div v-if="visibleGroups.length" class="approval-queue">
-            <article v-for="group in visibleGroups" :key="group.key" class="queue-person-card">
-                <div class="queue-person">
-                    <strong>{{ group.userName }}</strong>
-                    <span>{{ group.userPosition || group.userDepartment }}</span>
-                </div>
-
-                <div class="queue-plan-summary">
-                    <span class="queue-column-label">แผนที่รอตรวจ</span>
-                    <strong>{{ group.visibleItems.length }} สมรรถนะ · {{ group.visibleItems.reduce((total, item) => total + item.activities.length, 0) }} กิจกรรม</strong>
-                    <div class="queue-competency-codes">
-                        <span v-for="item in group.visibleItems" :key="item.id">{{ item.competencyCode || item.competencyName }}</span>
-                    </div>
-                </div>
-
-                <div class="queue-submitted">
-                    <span class="queue-column-label">ส่งแผนล่าสุด</span>
-                    <strong>{{ group.visibleItems[group.visibleItems.length - 1]?.submittedAt || '—' }}</strong>
-                </div>
-
-                <div class="queue-action">
-                    <span class="queue-status" :class="`is-${groupStatusMeta(group).tone}`">{{ groupStatusMeta(group).label }}</span>
-                    <button type="button" @click="openEmployee(group)">ตรวจแผน <span aria-hidden="true">›</span></button>
-                </div>
-            </article>
-        </div>
+        <div v-if="queueRows.length === 0" class="approval-empty">ไม่มีรายการที่รอคุณดำเนินการ</div>
+        <ul v-else class="queue-list">
+            <li v-for="row in queueRows" :key="row.key">
+                <button type="button" class="queue-row" @click="openQueueRow(row)">
+                    <span class="queue-avatar" aria-hidden="true">{{ (row.userName || '?').replace(/^(ผศ\.ดร\.|รศ\.ดร\.|ศ\.ดร\.|ผศ\.|รศ\.|ศ\.|อ\.|ดร\.)/, '').charAt(0) }}</span>
+                    <span class="queue-person">
+                        <strong>{{ row.userName }}</strong>
+                        <small>{{ row.userPosition || '—' }}</small>
+                    </span>
+                    <span class="queue-facts">
+                        <template v-if="row.kind === 'plan'">
+                            <span class="queue-fact"><b>{{ row.group.visibleItems.length }}</b> สมรรถนะ</span>
+                            <span class="queue-fact"><b>{{ row.group.visibleItems.reduce((total, item) => total + item.activities.length, 0) }}</b> กิจกรรม</span>
+                        </template>
+                        <span v-else class="queue-fact">{{ row.item.competencyName }}</span>
+                        <span class="queue-date">ส่งเมื่อ {{ formatQueueDate(row.submittedAt) }}</span>
+                    </span>
+                    <span class="queue-kind" :class="`is-${row.kind}`">{{ row.kind === 'plan' ? 'อนุมัติแผน' : 'ตรวจผล' }}</span>
+                    <span class="queue-chevron" aria-hidden="true"></span>
+                </button>
+            </li>
+        </ul>
     </section>
+
+    <IdpActivityProgressReview
+        v-if="selectedResult"
+        :key="selectedResult.id"
+        :items="[selectedResult]"
+        mode="review"
+        dialog-only
+        @close="selectedResultId = null"
+    />
 
     <Teleport to="body">
         <div v-if="selectedGroup" class="approval-modal-backdrop" @click.self="closeDetails">
@@ -261,18 +337,21 @@ const reject = (item) => {
                     <button class="activity-form-close" type="button" aria-label="กลับไปยังแผนสมรรถนะ" @click="backOneLevel">×</button>
                 </template>
                 <template v-else>
-                    <div>
-                        <button v-if="selectedItem" class="back-button" type="button" @click="backOneLevel">← หัวข้อ IDP ทั้งหมด</button>
+                    <div class="heading-person">
+                        <button v-if="selectedItem && !skipsItemList(selectedGroup)" class="back-button" type="button" @click="backOneLevel">← หัวข้อ IDP ทั้งหมด</button>
+                        <strong id="idp-approval-dialog-title">{{ selectedGroup.userName }}</strong>
+                        <small>{{ selectedGroup.userPosition || selectedGroup.userDepartment }}</small>
+                        <small v-if="selectedItem && !selectedItem.planSkills?.length" class="heading-competency">{{ [selectedItem.competencyCode, selectedItem.competencyName].filter(Boolean).join(' · ') }}</small>
                     </div>
-                    <button type="button" @click="closeDetails">ปิด</button>
+                    <div class="heading-actions">
+                        <span v-if="selectedItem" class="topic-status" :class="`is-${statusTone(selectedItem)}`">{{ statusLabel(selectedItem) }}</span>
+                        <span v-else class="topic-status is-muted">{{ selectedGroup.items.length }} หัวข้อ IDP</span>
+                        <button class="activity-form-close" type="button" aria-label="ปิด" @click="closeDetails">×</button>
+                    </div>
                 </template>
             </div>
 
             <template v-if="!selectedItem">
-                <div class="employee-summary">
-                    <div><span>{{ selectedGroup.userSso }}</span><strong>{{ selectedGroup.userName }}</strong><small>{{ selectedGroup.userPosition || selectedGroup.userDepartment }}</small></div>
-                    <span>{{ selectedGroup.items.length }} หัวข้อ IDP</span>
-                </div>
                 <div class="topic-list">
                     <button
                         v-for="item in selectedGroup.items"
@@ -290,19 +369,30 @@ const reject = (item) => {
             </template>
 
             <template v-else-if="!selectedActivity">
-            <div class="approval-title">
-                <div>
-                    <span>{{ selectedItem.userSso }}</span>
-                    <strong>{{ selectedItem.userName }}</strong>
-                    <small>{{ selectedItem.userPosition || selectedItem.userDepartment }}</small>
-                </div>
-                <div class="competency">
-                    <span class="review-step">{{ statusLabel(selectedItem) }}</span>
-                    <span v-if="selectedItem.competencyCode">{{ selectedItem.competencyCode }}</span>
-                    <strong>{{ selectedItem.competencyName }}</strong>
-                </div>
+            <div v-if="selectedItem.planSkills?.length" class="faculty-skill-list">
+                <section v-for="(skill, index) in selectedItem.planSkills" :key="skill.gapId" class="faculty-skill">
+                    <header>
+                        <b>{{ index + 1 }}</b>
+                        <div>
+                            <strong>{{ skill.name }}</strong>
+                            <span v-if="skill.actual != null && skill.expected != null">ผลประเมินระดับ {{ skill.actual }} / คาดหวังระดับ {{ skill.expected }}</span>
+                        </div>
+                    </header>
+                    <IdpMissingIndicators :groups="skill.missingIndicators || []" />
+                    <div class="faculty-skill-methods">
+                        <span class="faculty-skill-label">วิธีพัฒนาที่เลือก</span>
+                        <ul v-if="methodsForSkill(selectedItem, skill.gapId).length">
+                            <li v-for="activity in methodsForSkill(selectedItem, skill.gapId)" :key="activity.id">
+                                <span>{{ activity.name }}</span>
+                                <small :class="`method-${methodTypeLabel(activity).toLowerCase()}`">{{ methodTypeLabel(activity) }}</small>
+                            </li>
+                        </ul>
+                        <p v-else>ไม่ได้เลือกวิธีพัฒนาสำหรับทักษะนี้</p>
+                    </div>
+                </section>
             </div>
 
+            <template v-else>
             <div class="plan-copy">
                 <div><span>เป้าหมาย</span><p>{{ selectedItem.goal }}</p></div>
                 <div><span>ตัวชี้วัดความสำเร็จ</span><p>{{ selectedItem.successCriteria }}</p></div>
@@ -320,6 +410,7 @@ const reject = (item) => {
                     <em>ดูรายละเอียด ›</em>
                 </button>
             </div>
+            </template>
 
             <textarea
                 v-if="selectedItem.canReview"
@@ -399,41 +490,56 @@ const reject = (item) => {
 </template>
 
 <style scoped>
-.approval-panel { margin-bottom: 16px; border: 1px solid #d8e2de; border-radius: 10px; background: #fff; overflow: hidden; box-shadow: 0 3px 12px rgba(35, 67, 57, .04); }
-.approval-panel > header { display: flex; justify-content: space-between; gap: 16px; padding: 16px 18px; border-bottom: 1px solid #e2e7ec; background: #f7faf9; }
-.approval-queue { display: grid; gap: 12px; padding: 14px; background: #f3f7f5; }
-.queue-person-card { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr) minmax(0, .7fr) minmax(0, 1fr); align-items: center; gap: 22px; border: 1px solid #d8e3df; border-radius: 10px; background: #fff; padding: 15px 16px; box-shadow: 0 3px 10px rgba(26, 61, 50, .035); }
-.queue-person { display: grid; gap: 4px; min-width: 0; }
-.queue-person strong { color: #263d35; font-size: 14px; }
-.queue-person span { color: var(--color-text-muted); font-size: 11px; }
-.queue-plan-summary { display: grid; gap: 5px; min-width: 0; }
-.queue-plan-summary > strong, .queue-submitted strong { color: #34463f; font-size: 12px; font-weight: 800; }
-.queue-column-label { color: #7a8782; font-size: 10px; font-weight: 800; }
-.queue-competency-codes { display: flex; flex-wrap: wrap; gap: 5px; }
-.queue-competency-codes span { border-radius: 5px; background: #e8f3ef; padding: 3px 7px; color: #1f705c; font-size: 10px; font-weight: 900; }
-.queue-submitted { display: grid; gap: 5px; }
-.queue-action { display: grid; min-width: 0; justify-items: end; gap: 8px; }
-.queue-action button { display: inline-flex; align-items: center; gap: 8px; min-width: 108px; justify-content: center; border: 1px solid #8eb5a9; background: #fff; color: #216b58; }
-.queue-action button:hover { border-color: var(--color-primary); background: var(--color-primary-soft); }.queue-action button:focus-visible { outline: 3px solid var(--color-focus); outline-offset: 2px; }
-.queue-action button span { font-size: 17px; line-height: .8; }
-.queue-status { display: inline-block; max-width: 100%; padding: 3px 8px; border-radius: 999px; font-size: 11px; line-height: 1.5; font-weight: 600; white-space: normal; overflow-wrap: anywhere; text-align: right; }
+.approval-panel { margin-bottom: 16px; border: 1px solid #d8e2de; border-radius: 10px; background: #fff; overflow: hidden; }
+.approval-panel { border-radius: 12px; }
+.queue-summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; border-bottom: 1px solid #e6ece9; background: #fafcfb; }
+.queue-summary > div { display: grid; gap: 2px; }
+.queue-summary strong { color: #263d35; font-size: 16px; }
+.queue-summary small { color: var(--color-text-muted); font-size: 13px; }
+.queue-summary > span { border-radius: 999px; background: var(--color-primary-soft); padding: 4px 12px; color: var(--color-primary); font-size: 14px; font-weight: 800; }
+.queue-list { margin: 0; padding: 0; list-style: none; }
+.queue-list li + li { border-top: 1px solid #eef1f0; }
+.queue-row { display: grid; grid-template-columns: 44px minmax(180px, 1fr) auto auto 16px; align-items: center; gap: 16px; width: 100%; border: 0; background: #fff; padding: 16px 20px; color: inherit; font: inherit; text-align: left; cursor: pointer; transition: background .15s ease; }
+.queue-row:hover { background: #fbf8f6; }
+.queue-row:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
+.queue-avatar { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--color-primary-soft); color: var(--color-primary); font-size: 18px; font-weight: 800; }
+.queue-person { display: grid; gap: 2px; min-width: 0; }
+.queue-person strong { overflow: hidden; color: #1f2d28; font-size: 16px; text-overflow: ellipsis; white-space: nowrap; }
+.queue-person small { overflow: hidden; color: var(--color-text-muted); font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
+.queue-facts { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.queue-fact { border: 1px solid #e4e9e7; border-radius: 8px; background: #fff; padding: 4px 10px; color: #4a5a54; font-size: 14px; white-space: nowrap; }
+.queue-fact b { color: #1f2d28; font-weight: 800; }
+.queue-date { padding-left: 4px; color: #6b7a74; font-size: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.queue-kind { display: inline-block; padding: 5px 12px; border-radius: 999px; font-size: 13px; font-weight: 800; line-height: 1.4; white-space: nowrap; }
+.queue-kind.is-plan { background: #fff4e5; color: #a3570a; }
+.queue-kind.is-result { background: #eaf6ff; color: #1f6aa5; }
+.queue-status { display: inline-block; padding: 5px 12px; border-radius: 999px; font-size: 13px; font-weight: 700; line-height: 1.4; white-space: nowrap; }
+.queue-chevron { width: 9px; height: 9px; border-top: 2px solid #9aa6a1; border-right: 2px solid #9aa6a1; transform: rotate(45deg); transition: transform .15s ease, border-color .15s ease; }
+.queue-row:hover .queue-chevron { border-color: var(--color-primary); transform: translateX(3px) rotate(45deg); }
+@media (max-width: 900px) {
+    .queue-row { grid-template-columns: 40px minmax(0, 1fr) auto 14px; gap: 10px 14px; }
+    .queue-facts { grid-column: 2 / -1; grid-row: 2; justify-content: flex-start; }
+    .queue-status, .queue-kind { grid-column: 3; grid-row: 1; }
+    .queue-chevron { grid-column: 4; grid-row: 1; }
+    .queue-avatar { width: 40px; height: 40px; }
+}
 .queue-status.is-pending { background: #fff8e8; color: #a7650c; }
 .queue-status.is-success { background: #eaf8f1; color: #14805e; }
 .queue-status.is-danger { background: #fff0f0; color: #d43737; }
 .queue-status.is-info { background: #eef5fb; color: #426789; }
 .queue-status.is-muted { background: #f1f4f7; color: #667085; }
-.detail-heading { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid var(--color-primary-border); background: var(--color-primary-soft); color: var(--color-primary); font-size: 16px; }
-.detail-heading > div { display: grid; gap: 3px; }
-.detail-heading button { border: 1px solid var(--color-primary-border); background: #fff; color: var(--color-primary); }
-.detail-heading .back-button { justify-self: start; border: 0; padding: 4px 0; background: transparent; color: #53687a; font-size: 16px; line-height: 1.35; }
-.detail-heading .back-button:hover, .detail-heading .back-button:focus-visible { color: #185f50; text-decoration: underline; text-underline-offset: 3px; outline: none; }
+.detail-heading { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 18px; border-bottom: 1px solid var(--color-border); background: var(--color-surface); color: var(--color-text); font-size: 16px; }
+.detail-heading button { border: 1px solid var(--color-border); background: #fff; color: var(--color-text-secondary); }
+.heading-person { display: grid; min-width: 0; }
+.heading-person strong { font-size: 17px; font-weight: 800; line-height: 1.4; }
+.heading-person small { color: var(--color-text-secondary); font-size: 13px; }
+.heading-person .heading-competency { margin-top: 2px; color: var(--color-text); font-weight: 700; }
+.heading-actions { display: flex; flex: none; align-items: center; gap: 12px; }
+.detail-heading .back-button { justify-self: start; border: 0; margin-bottom: 4px; padding: 0; background: transparent; color: var(--color-text-secondary); font-size: 13px; }
+.detail-heading .back-button:hover, .detail-heading .back-button:focus-visible { color: var(--color-text); text-decoration: underline; text-underline-offset: 3px; }
 .detail-heading.activity-form-heading { background: #fff; color: #172033; padding: 14px 18px; }
 .activity-form-heading > strong { font-size: 16px; }
 .detail-heading .activity-form-close { display: grid; place-items: center; width: 36px; height: 36px; border-color: #d8e0e9; padding: 0; color: #b42318; font-size: 24px; font-weight: 500; line-height: 1; }
-@media (max-width: 900px) {
-    .queue-person-card { grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr) minmax(0, 1fr); gap: 16px; }
-    .queue-submitted { display: none; }
-}
 h2, p { margin: 0; }
 h2 { font-size: 16px; }
 header p { margin-top: 4px; color: #62756f; font-size: 12px; }
@@ -442,11 +548,6 @@ header > span { align-self: center; padding: 5px 9px; border-radius: 5px; backgr
 .approval-modal-backdrop { position: fixed; inset: 0; z-index: 1200; display: grid; place-items: center; padding: 24px; background: rgba(17, 24, 39, .58); backdrop-filter: blur(2px); }
 .approval-card { width: min(960px, 100%); max-height: calc(100vh - 48px); border: 1px solid #d4dde5; border-radius: 12px; background: #fff; overflow: auto; box-shadow: 0 24px 70px rgba(15, 23, 42, .28); }
 .approval-card.is-form-view { width: min(1680px, 100%); background: #f8fafc; }
-.employee-summary { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 18px 20px; border-bottom: 1px solid #e2e7ec; }
-.employee-summary div > span, .employee-summary div > strong, .employee-summary div > small { display: block; }
-.employee-summary div > span, .employee-summary div > small { color: var(--color-text-muted); font-size: 13px; }
-.employee-summary div > strong { margin: 3px 0; color: #263d35; font-size: 15px; }
-.employee-summary > span { padding: 6px 10px; border-radius: 999px; background: var(--color-primary-soft); color: var(--color-primary); font-size: 13px; font-weight: 900; white-space: nowrap; }
 .topic-list { display: grid; gap: 10px; padding: 18px 20px 22px; }
 .topic-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 13px; width: 100%; padding: 15px; border: 1px solid #dce4eb; border-radius: 8px; background: #fff; color: inherit; text-align: left; transition: border-color .15s ease, background .15s ease, transform .15s ease; }
 .topic-row:hover, .topic-row:focus-visible { border-color: #8fc6b6; background: #f5faf8; transform: translateY(-1px); outline: none; }
@@ -462,14 +563,6 @@ header > span { align-self: center; padding: 5px 9px; border-radius: 5px; backgr
 .topic-status.is-info { background: #eef5fb; color: #426789; }
 .topic-status.is-muted { background: #f1f4f7; color: #667085; }
 .topic-action { color: var(--color-primary); font-size: 13px; font-weight: 900; white-space: nowrap; }
-.approval-title { display: flex; justify-content: space-between; gap: 18px; padding: 13px 15px; border-bottom: 1px solid #e2e7ec; }
-.approval-title span, .approval-title strong, .approval-title small { display: block; }
-.approval-title span { color: #68768a; font-size: 11px; }
-.approval-title strong { margin-top: 3px; font-size: 13px; }
-.approval-title small { margin-top: 3px; color: var(--color-text-muted); font-size: 11px; }
-.competency { max-width: 55%; text-align: right; }
-.competency span { color: var(--color-primary); font-weight: 900; }
-.competency .review-step { margin-bottom: 4px; color: #8a5a08; }
 .plan-copy { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 13px 15px; }
 .plan-copy > div { padding: 10px; border: 1px solid #d9e3ec; border-radius: 6px; background: #f8fafc; }
 .plan-copy span { color: #64748b; font-size: 11px; font-weight: 800; }
@@ -517,7 +610,7 @@ header > span { align-self: center; padding: 5px 9px; border-radius: 5px; backgr
 .loading-dot { width: 14px; height: 14px; border: 2px solid var(--color-primary-border); border-top-color: var(--color-primary); border-radius: 50%; animation: activity-spin .7s linear infinite; }
 @keyframes activity-spin { to { transform: rotate(360deg); } }
 .form-note { margin-top: 10px; padding: 9px 11px; border-radius: 6px; background: #fff8e8; color: #8a5a08; font-size: 12px; }
-textarea { width: calc(100% - 30px); margin: 0 15px 13px; border: 1px solid #d4dde6; border-radius: 6px; padding: 9px; box-sizing: border-box; font: inherit; font-size: 12px; resize: vertical; }
+textarea { width: calc(100% - 40px); margin: 12px 20px 16px; border: 1px solid #d4dde6; border-radius: 8px; padding: 10px 12px; box-sizing: border-box; font: inherit; font-size: 12px; resize: vertical; }
 .review-history { margin: 0 15px 13px; border: 1px solid #d9e3ec; border-radius: 6px; background: #f8fafc; padding: 9px 11px; }
 .review-history summary { color: #344054; font-size: 11px; font-weight: 900; cursor: pointer; }
 .history-row { display: grid; gap: 3px; padding: 9px 0; border-top: 1px solid #e2e7ec; }
@@ -527,7 +620,7 @@ textarea { width: calc(100% - 30px); margin: 0 15px 13px; border: 1px solid #d4d
 .history-row .review-decision { display: inline-flex; align-items: center; min-height: 22px; padding: 2px 9px; border: 1px solid; border-radius: 999px; font-weight: 900; line-height: 1; }
 .history-row .review-decision.is-approved { border-color: #abefc6; background: #ecfdf3; color: #067647; }
 .history-row .review-decision.is-returned { border-color: #fecdca; background: #fef3f2; color: #b42318; }
-footer { position: sticky; bottom: 0; z-index: 2; display: flex; justify-content: flex-end; gap: 8px; padding: 11px 15px; border-top: 1px solid #e2e7ec; background: #f8fafb; }
+footer { position: sticky; bottom: 0; z-index: 2; display: flex; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid #e2e7ec; background: #f8fafb; }
 button { border-radius: 6px; padding: 8px 12px; font: inherit; font-size: 12px; font-weight: 900; cursor: pointer; }
 button:disabled { opacity: .55; cursor: wait; }
 .reject { border: 1px solid #efb8b8; background: #fff; color: #b42318; }
@@ -535,12 +628,12 @@ button:disabled { opacity: .55; cursor: wait; }
 @media (max-width: 900px) {
     .approval-modal-backdrop { align-items: end; padding: 12px; }
     .approval-card { max-height: calc(100vh - 24px); border-radius: 12px 12px 8px 8px; }
-    .employee-summary { align-items: flex-start; padding: 15px; }
     .topic-list { padding: 14px; }
+    .detail-heading { align-items: flex-start; padding: 12px 14px; }
+    .heading-actions { flex-direction: column-reverse; align-items: flex-end; gap: 8px; }
     .topic-row { grid-template-columns: auto minmax(0, 1fr); }
     .topic-status, .topic-action { grid-column: 2; justify-self: start; }
-    .approval-title, .plan-copy { grid-template-columns: 1fr; flex-direction: column; }
-    .competency { max-width: none; text-align: left; }
+    .plan-copy { grid-template-columns: 1fr; flex-direction: column; }
     .activity-row { grid-template-columns: 25px minmax(0, 1fr); }
     .activity-row > span, .activity-row > em { grid-column: 2; }
     .activity-detail-head { grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 15px; }
@@ -550,11 +643,21 @@ button:disabled { opacity: .55; cursor: wait; }
     .form-detail-section { padding: 15px; }
     .detail-field-grid { grid-template-columns: 1fr; }
 }
-@media (max-width: 620px) {
-    .approval-queue { gap: 10px; padding: 10px; }
-    .queue-person-card { grid-template-columns: 1fr; gap: 12px; padding: 14px; }
-    .queue-plan-summary { border-top: 1px solid #e3eae7; padding-top: 11px; }
-    .queue-action { grid-template-columns: 1fr auto; align-items: center; justify-items: start; }
-    .queue-action button { justify-self: end; }
-}
+.faculty-skill-list { display: grid; gap: 12px; padding: 16px 20px 4px; }
+.faculty-skill { overflow: hidden; border: 1px solid #ece8e3; border-radius: 12px; background: #fff; }
+.faculty-skill > header { display: flex; align-items: flex-start; gap: 12px; padding: 14px 18px; background: #faf7f5; }
+.faculty-skill > header b { display: inline-grid; place-items: center; flex: 0 0 28px; height: 28px; border-radius: 999px; background: var(--color-primary, #c7432b); color: #fff; font-size: 14px; }
+.faculty-skill > header div { display: grid; gap: 2px; min-width: 0; }
+.faculty-skill > header strong { font-size: 16px; overflow-wrap: anywhere; }
+.faculty-skill > header span { color: #625d58; font-size: 13px; }
+.faculty-skill-methods { display: grid; gap: 8px; padding: 12px 20px 16px; border-top: 1px solid #ece8e3; }
+.faculty-skill-label { color: #625d58; font-size: 14px; font-weight: 600; }
+.faculty-skill-methods ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.faculty-skill-methods li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border: 1px solid #ece8e3; border-radius: 8px; font-size: 14px; }
+.faculty-skill-methods li span { min-width: 0; overflow-wrap: anywhere; }
+.faculty-skill-methods li small { flex: none; padding: 2px 10px; border-radius: 999px; background: #f3f4f6; color: #4b5563; font-size: 12px; font-weight: 600; }
+.faculty-skill-methods li small.method-experiential { background: #fff1ea; color: #b45309; }
+.faculty-skill-methods li small.method-social { background: #f3eefe; color: #6d28d9; }
+.faculty-skill-methods li small.method-formal { background: #e8f3ef; color: #1f705c; }
+.faculty-skill-methods p { margin: 0; color: #9a9086; font-size: 14px; }
 </style>

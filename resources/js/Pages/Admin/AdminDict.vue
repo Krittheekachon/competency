@@ -1,6 +1,8 @@
 <script lang="tsx">
 import { Fragment, computed, defineComponent, ref, watch, watchEffect, type PropType } from "vue";
-import { router } from "@inertiajs/vue3";
+import { router, usePage } from "@inertiajs/vue3";
+import CompetencyStatusModal from '../../Components/CompetencyStatusModal.vue';
+import CompetencyStatusBadge from '../../Components/CompetencyStatusBadge.vue';
 const useState = (initial: any) => {
   const state = ref(typeof initial === "function" ? initial() : initial);
   const setState = (next: any) => {
@@ -17,6 +19,12 @@ const useEffect = (effect: any) => {
 };
 
 interface AdminDictProps {competencies: any[];setCompetencies: any;competencyTypes: any[];onDirtyChange?: (dirty: boolean) => void;}const AdminDict = defineComponent({ name: "AdminDict", props: ["competencies", "setCompetencies", "competencyTypes", "onDirtyChange"], setup(__props) {const { setCompetencies, competencyTypes, onDirtyChange } = __props as any;const competencyList = ref<any[]>([...((__props as any).competencies || [])]);watch(() => (__props as any).competencies, (next) => {competencyList.value = [...(next || [])];}, { deep: true });const [view, setView] = useState("list");const [isDirty, setIsDirty] = useState(false);const [status, setStatus] = useState<any>(null);const showStatus = (type: string, msg: string) => {setStatus({ type, msg });setTimeout(() => setStatus(null), 4000);};const [expandedCode, setExpandedCode] = useState<string | null>(null);
+    const lifecyclePage = usePage<any>();
+    const lifecycleSettings = computed(() => lifecyclePage.props.competencyLifecycle);
+    const statusTarget = ref<any>(null);
+    const lifecycleRoundId = computed(() => lifecycleSettings.value?.openedRoundId || lifecycleSettings.value?.rounds?.[0]?.id);
+    const isRetired = (item: any) => (lifecycleSettings.value?.retiredIdsByRound?.[lifecycleRoundId.value] || []).includes(Number(item.id));
+    const reloadLifecycle = () => router.reload({ only: ['competencies', 'competencyLifecycle'], onSuccess: syncCompetenciesFromPage });
     const [expandedLevel, setExpandedLevel] = useState<number | null>(null);
     const [sortBy, setSortBy] = useState("newest");
     const [typeFilter, setTypeFilter] = useState("ทั้งหมด");
@@ -25,8 +33,8 @@ interface AdminDictProps {competencies: any[];setCompetencies: any;competencyTyp
     const [completionFilter, setCompletionFilter] = useState("ทั้งหมด");
     // The dictionary keeps two formats: university (levels 1-5) and faculty (behaviour groups at levels 1/3/5).
     const FORMATS = [
-      { key: "standard", label: "รูปแบบมหาวิทยาลัย", hint: "พฤติกรรมบ่งชี้ระดับ 1–5 ใช้กับรอบที่เลือกวิธีประเมินเดิม" },
-      { key: "faculty", label: "รูปแบบคณะวิศวกรรมศาสตร์", hint: "พฤติกรรมระดับ 1, 3 และ 5 ระดับละ 3 ข้อ ใช้กับรอบที่เลือกวิธีคณะวิศวกรรมศาสตร์" },
+      { key: "standard", label: "รูปแบบตามกำหนดมหาวิทยาลัย", hint: "พฤติกรรมบ่งชี้ระดับ 1–5 ใช้กับรอบที่เลือกรูปแบบตามกำหนดมหาวิทยาลัย" },
+      { key: "faculty", label: "รูปแบบตามกำหนดคณะ", hint: "พฤติกรรมระดับ 1, 3 และ 5 ระดับละ 3 ข้อ ใช้กับรอบที่เลือกรูปแบบตามกำหนดคณะ" },
     ];
     const FACULTY_LEVELS = [1, 3, 5];
     const FACULTY_BEHAVIOURS_PER_LEVEL = 3;
@@ -368,6 +376,9 @@ interface AdminDictProps {competencies: any[];setCompetencies: any;competencyTyp
 
 
     <>
+      {statusTarget.value && lifecycleSettings.value?.enabled &&
+        <CompetencyStatusModal competency={statusTarget.value} settings={lifecycleSettings.value} action="retire"
+          onClose={() => { statusTarget.value = null; }} onChanged={reloadLifecycle} />}
       <div class="flex ic jb mb20">
         <div>
           <div class="sec-t">{view.value === 'list' ? 'พจนานุกรมสมรรถนะ ' : view.value === 'add' ? 'เพิ่มสมรรถนะการประเมิน ' : 'แก้ไขสมรรถนะการประเมิน '}</div>
@@ -431,7 +442,7 @@ interface AdminDictProps {competencies: any[];setCompetencies: any;competencyTyp
             </div>
             {isFaculty.value &&
             <div class="faculty-rule-box">
-                <strong>เกณฑ์รูปแบบคณะวิศวกรรมศาสตร์</strong>
+                <strong>เกณฑ์รูปแบบตามกำหนดคณะ</strong>
                 <ol>
                   {[1, 2, 3, 4, 5].map((levelNumber) => <li key={levelNumber}><b>ระดับที่ {levelNumber}</b> {FACULTY_RULES[levelNumber]}{FACULTY_LEVELS.includes(levelNumber) ? ` (${FACULTY_BEHAVIOURS_PER_LEVEL} ข้อ)` : ""}</li>)}
                 </ol>
@@ -588,10 +599,12 @@ interface AdminDictProps {competencies: any[];setCompetencies: any;competencyTyp
                     <div class="dict-info">
                       {methodOf(c) !== 'faculty' && <span class="dict-code">{c.cd}</span>}
                       <span class="dict-name">{c.n}</span>
+                      {lifecycleSettings.value?.enabled && <CompetencyStatusBadge status={isRetired(c) ? 'retired' : 'active'} />}
                       <span class={`dict-tag ${getCompTag(c)}`}>{getCompType(c)}</span>
                     </div>
                     <div class="dict-dots"></div>
                     <div class="flex ic g8">
+                      {lifecycleSettings.value?.enabled && <button class="btn btn-xs btn-s" disabled={isRetired(c)} onClick={(e) => {e.stopPropagation();statusTarget.value = c;}}>เลิกใช้</button>}
                       <button class="btn btn-xs btn-s" onClick={(e) => {e.stopPropagation();editComp(c);}}>แก้ไข</button>
                       <button class="btn btn-xs btn-s" style={{ color: "#ef4444" }} onClick={(e) => {e.stopPropagation();deleteComp(c);}}>ลบ</button>
                       <div class="dict-arrow" style={{ transform: isExpanded ? 'rotate(90deg)' : 'none' }}>›</div>

@@ -69,7 +69,7 @@ DO NOT:
 - `requires_idp = true` only when the approved gap is negative.
 - Use one `idp_item` per failed competency gap and many `idp_activities` under that item.
 - Formal Learning choices must be filtered through `learning_catalog_competency`.
-- CC and MC are assessed directly. FC may require pre-selection and first-reviewer approval before self-assessment opens.
+- CC and MC are assessed directly. In non-faculty rounds FC may require pre-selection and first-reviewer approval before self-assessment opens. Faculty-format rounds (`assessment_method = faculty`) never have FC pre-selection or topic approval: `FcSelectionRuleResolver` returns 0 and employees assess every FC bound to their position.
 
 See `docs/project/requirements.md` for the full business rules.
 
@@ -154,3 +154,20 @@ Set `MOCK_SSO_ENABLED=true`, then open `/mock-sso`, choose the required role, an
 - `npm run build` was run for frontend changes.
 - Real role page was inspected for visible UI changes when practical.
 - Final response lists files changed, checks run, and remaining risks.
+
+## Generated Artifacts
+
+- Summarize changes and verification in chat. Do not create report files, screenshots, PDFs, QA dumps, or an `output/` folder unless the user explicitly requests those artifacts.
+- Run necessary tests and visual checks without saving artifacts in the repository. Use temporary storage for tools that require files, and remove temporary artifacts after verification.
+
+## Skill Usage Policy
+
+User preference updated on 2026-11-19. This controls skill invocation in this project; it does not uninstall or disable tools at the application level.
+
+- Do not delete skill files, edit any `SKILL.md`, or uninstall plugins to enforce this policy.
+- Do not invoke any of these 15 Superpowers skills: `using-superpowers`, `brainstorming`, `writing-plans`, `executing-plans`, `subagent-driven-development`, `dispatching-parallel-agents`, `test-driven-development`, `systematic-debugging`, `verification-before-completion`, `requesting-code-review`, `receiving-code-review`, `using-git-worktrees`, `finishing-a-development-branch`, `writing-skills`, and `diagnosing-superpowers`.
+- Keep `competency-idp-system` as project knowledge. Consult only relevant sections when needed; do not use it to start an additional orchestration workflow or repeatedly read unchanged context.
+- Keep debugging, testing, code review, and verification as core coding practices using direct tools. Investigate root causes, add meaningful regression coverage when appropriate, review changes for correctness and permissions, and report actual verification results. Follow this file's existing Verification requirements. No replacement skill or automatic Superpowers invocation is needed.
+- Use the following 11 specialist skills only when the requested task actually requires their file format, application, or media operation: `documents:documents`, `pdf:pdf`, `spreadsheets:Spreadsheets`, `spreadsheets:excel-live-control`, `presentations:Presentations`, `imagegen`, and Descript's `create-video`, `edit-project`, `export-timeline`, `export-transcript`, and `publish-project`. Do not invoke them for ordinary coding or incidental keyword matches.
+- Do not automatically invoke these other 12 skills: `openai-docs`, `skill-creator`, `skill-installer`, `computer-use:computer-use`, `plugin-management:plugin-management`, `sites:sites`, `sites:sites-remix`, `template-creator:template-creator`, `visualize:visualize`, `work-pets:create-pet`, `work-pets:pets`, and `work-pets:update-pet`. Use them only for an explicit user request within their scope, not as an unsolicited addition to a coding task.
+- Default to direct implementation and proportionate checks. Do not automatically spawn agents, create worktrees, write planning/report artifacts, or add approval loops because a skill suggests doing so. Preserve existing authorization and request clarification only for genuinely missing information or consequential actions that require it.

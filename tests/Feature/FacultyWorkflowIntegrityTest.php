@@ -71,7 +71,7 @@ class FacultyWorkflowIntegrityTest extends TestCase
         [$cid, $levels] = $this->makeAssessable($employee, $round, 'สายสนับสนุน');
         DB::table('position_titles')->where('id', $employee->position_title_id)->update(['workline_type' => null]);
         $reviewer = User::factory()->create(['role_id' => $this->roleId('deputy_dean')]);
-        $this->assignReviewer($employee, $reviewer);
+        $this->assignReviewer($employee, $reviewer, 1, 'CC,FC');
         $aid = $this->submittedAssessment($employee, $round, $cid, 3);
         $this->actingAs($reviewer)->post(route('assessments.approve'), [
             'user_id' => $employee->id,
@@ -90,7 +90,7 @@ class FacultyWorkflowIntegrityTest extends TestCase
         $first=User::factory()->create(['role_id'=>$this->roleId('academic_department_head')]);
         $second=User::factory()->create(['role_id'=>$this->roleId('academic_department_head')]);
         $final=User::factory()->create(['role_id'=>$this->roleId('assistant_dean')]);
-        foreach([$first,$second,$final]as$i=>$reviewer)$this->assignReviewer($employee,$reviewer,$i+1);
+        foreach([$first,$second,$final]as$i=>$reviewer)$this->assignReviewer($employee,$reviewer,$i+1,$reviewer->id===$final->id?null:'CC');
         $aid=$this->submittedAssessment($employee,$round,$cid,2);
         DB::table('assessments')->where('id',$aid)->update(['status'=>'dept_evaluated']);
         DB::table('competency_gaps')->where('assessment_id',$aid)->update(['status'=>'dept_evaluated']);
@@ -123,7 +123,12 @@ class FacultyWorkflowIntegrityTest extends TestCase
         $plan=DB::table('idp_items')->first();
         $this->assertSame('draft',$plan->status);
         $this->assertDatabaseHas('idp_item_competency_gaps',['idp_item_id'=>$plan->id,'competency_gap_id'=>$gapA]);
-        $this->assertContains('QA_ASTRA_B',app(FacultyIdpPlanService::class)->readiness($employee->id,$round)['pending']);
+        $waiting=app(FacultyIdpPlanService::class)->readiness($employee->id,$round);
+        $this->assertContains('QA_ASTRA_B',$waiting['pending']);
+        $this->assertFalse($waiting['assessmentComplete']);
+        $this->assertSame([1,2],[$waiting['assessment']['approved'],$waiting['assessment']['total']]);
+        $this->assertSame('not_started',collect($waiting['assessment']['topics'])->firstWhere('name','QA_ASTRA_B')['status']);
+        $this->assertSame([],$waiting['blockers']);
         $b=$this->submittedAssessment($employee,$round,$cidB,2);
         $gapB=DB::table('competency_gaps')->where('assessment_id',$b)->value('id');
         $this->postJson(route('employee.idp.submit-item'),['item'=>$item])->assertUnprocessable();
@@ -245,9 +250,11 @@ class FacultyWorkflowIntegrityTest extends TestCase
         $this->assertDatabaseHas('users',['id'=>$employee->id,'position_title_id'=>$newTitle]);
     }
 
-    public function test_completeness_requires_fc_selection_and_only_selected_fc_topics(): void
+    public function test_standard_round_requires_fc_selection_and_only_selected_fc_topics(): void
     {
-        $round=$this->activeFacultyRound();$employee=User::factory()->create();[$cid]=$this->makeAssessable($employee,$round);
+        $round=$this->activeFacultyRound();
+        DB::table('assessment_rounds')->where('id',$round)->update(['assessment_method'=>'standard']);
+        $employee=User::factory()->create();[$cid]=$this->makeAssessable($employee,$round);
         $aid=$this->submittedAssessment($employee,$round,$cid,2);
         DB::table('assessments')->where('id',$aid)->update(['status'=>'approved']);DB::table('competency_gaps')->where('assessment_id',$aid)->update(['status'=>'approved']);
         $type=DB::table('competency_types')->insertGetId(['code'=>'FC1','full_name'=>'FC1','description'=>'FC1']);$fc=[];
@@ -267,19 +274,52 @@ class FacultyWorkflowIntegrityTest extends TestCase
         $this->assertEqualsCanonicalizing([$cid,$fc[1]],$state['requiredCompetencyIds']);
     }
 
-    public function test_scoring_supports_legacy_workline_and_canonical_fallback_without_unknown_role_grants(): void
+    public function test_faculty_round_never_asks_for_fc_selection_and_requires_every_position_fc(): void
     {
-        $reviewer=User::factory()->create(['role_id'=>$this->roleId('deputy_dean')]);
+        $round=$this->activeFacultyRound();
+        $employee=User::factory()->create();[$cid]=$this->makeAssessable($employee,$round);
+        $aid=$this->submittedAssessment($employee,$round,$cid,2);
+        DB::table('assessments')->where('id',$aid)->update(['status'=>'approved']);DB::table('competency_gaps')->where('assessment_id',$aid)->update(['status'=>'approved']);
+        $type=DB::table('competency_types')->insertGetId(['code'=>'FC1','full_name'=>'FC1','description'=>'FC1']);$fc=[];
+        foreach([1,2]as$n){
+            $fc[$n]=DB::table('competencies')->insertGetId(['competency_type_id'=>$type,'code'=>'QA_FC_'.$n,'name'=>'QA FC '.$n]);
+            DB::table('position_competencies')->insert(['assessment_round_id'=>$round,'position_id'=>$employee->position_id,'position_title_id'=>$employee->position_title_id,'competency_id'=>$fc[$n]]);
+        }
+        // A leftover rule from before must have no effect in a faculty round.
+        DB::table('position_fc_selection_rules')->insert(['assessment_round_id'=>$round,'position_id'=>$employee->position_id,'position_title_id'=>$employee->position_title_id,'required_fc_count'=>1]);
+
+        $resolver=app(\App\Services\FcSelectionRuleResolver::class);
+        $this->assertFalse($resolver->selectionApplies($round));
+        $this->assertSame(0,$resolver->requiredCount((int)$employee->position_title_id,$employee->position_id,$round));
+
+        $service=app(FacultyIdpPlanService::class);
+        $state=$service->readiness($employee->id,$round);
+        $this->assertFalse($state['ready'],'both FC topics still need an approved result');
+        $this->assertEqualsCanonicalizing([$cid,$fc[1],$fc[2]],$state['requiredCompetencyIds']);
+        $this->assertNotContains('หัวข้อ FC ที่ต้องเลือกยังไม่ได้รับอนุมัติครบ',$state['pending']);
+
+        // Employees cannot submit a selection, and no reviewer gets a topic-approval queue.
+        $this->actingAs($employee)->post(route('employee.fc-topic-selection.submit'),['competency_ids'=>[$fc[1]]])
+            ->assertSessionHasErrors('competency_ids');
+        $this->assertDatabaseCount('fc_topic_selections',0);
+        $reviewer=User::factory()->create(['role_id'=>$this->roleId('supervisor')]);
+        $this->assignReviewer($employee,$reviewer,1);
+        $this->actingAs($reviewer)->get('/dashboard')->assertInertia(fn ($page)=>$page->where('fcTopicApprovalModule.enabled',false));
+    }
+
+    public function test_scoring_follows_the_admin_grant_per_reviewer_and_type_regardless_of_role_or_workline(): void
+    {
         $employee=User::factory()->create(['workline'=>'สายสนับสนุน']);
-        $title=DB::table('position_titles')->insertGetId(['name'=>'QA support','normalized_name'=>'qa-support','workline_type'=>'support']);
-        $employee->forceFill(['position_title_id'=>$title])->save();
+        $granted=User::factory()->create(['role_id'=>$this->roleId('employee')]);
+        $approvalOnly=User::factory()->create(['role_id'=>$this->roleId('deputy_dean')]);
+        $this->assignReviewer($employee,$granted,1,'CC,FC');
+        $this->assignReviewer($employee,$approvalOnly,2);
         $resolver=app(FacultyAssessmentPermissionResolver::class);
-        $this->assertTrue($resolver->canScore($reviewer,$employee,'CC'));
-        $employee->workline='สายสนับสนุน (ชื่อใหม่)';
-        $this->assertTrue($resolver->canScore($reviewer,$employee,'CC'));
-        DB::table('position_titles')->where('id',$title)->update(['workline_type'=>'unknown']);
-        $this->assertFalse($resolver->canScore($reviewer,$employee,'CC'));
-        $employee->forceFill(['position_title_id'=>null,'position_id'=>null,'workline'=>'สายสนับสนุน']);
-        $this->assertTrue($resolver->canScore($reviewer,$employee,'CC'));
+        $this->assertTrue($resolver->canScore($granted,$employee,'CC'));
+        $this->assertTrue($resolver->canScore($granted,$employee,'FC1'));
+        $this->assertFalse($resolver->canScore($granted,$employee,'MC'));
+        $this->assertFalse($resolver->canScore($approvalOnly,$employee,'CC'));
+        $outsider=User::factory()->create(['role_id'=>$this->roleId('dean')]);
+        $this->assertFalse($resolver->canScore($outsider,$employee,'CC'));
     }
 }

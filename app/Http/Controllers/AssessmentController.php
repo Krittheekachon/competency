@@ -46,6 +46,7 @@ class AssessmentController extends Controller
     {
         $data = $this->validatedAssessmentPayload($request);
         $round = $this->assessmentRoundWindow->assertSelfAssessmentOpen();
+        app(\App\Services\CompetencyLifecycleService::class)->assertSelfAssessmentAllowed((int) $data['competency_id'], (int) $round->id);
         $this->assertCanSelfAssess($request->user());
         $this->prepareUserRoundSnapshot($request->user(), (int) $round->id);
         $this->assertFcTopicsApprovedForAssessment($request->user(), (int) $data['competency_id']);
@@ -77,22 +78,36 @@ class AssessmentController extends Controller
     {
         $data = $this->validatedAssessmentPayload($request);
         $round = $this->assessmentRoundWindow->assertSelfAssessmentOpen();
+        app(\App\Services\CompetencyLifecycleService::class)->assertSelfAssessmentAllowed((int) $data['competency_id'], (int) $round->id);
         $this->assertCanSelfAssess($request->user());
         $this->prepareUserRoundSnapshot($request->user(), (int) $round->id);
         $this->assertFcTopicsApprovedForAssessment($request->user(), (int) $data['competency_id']);
 
         DB::transaction(function () use ($request, $data): void {
             $this->persistSelfAssessment($request, $data, true);
+            $parallel = app(\App\Services\DirectorParallelAssessmentService::class);
+            $roundId = $this->activeAssessmentRoundId();
+            if ($parallel->configuredFor($request->user(), $roundId)) {
+                $parallel->submitSelf($request->user(), $roundId, (int) $data['competency_id']);
+            }
         });
 
-        $this->notifications->notifyFirstReviewerOnSubmit(
-            $request->user(),
-            $this->competencyName((int) $data['competency_id']),
-        );
+        $parallel = app(\App\Services\DirectorParallelAssessmentService::class);
+        if (! $parallel->configuredFor($request->user(), $this->activeAssessmentRoundId())) {
+            $this->notifications->notifyFirstReviewerOnSubmit(
+                $request->user(),
+                $this->competencyName((int) $data['competency_id']),
+            );
+        }
+
+        $progress = $parallel->submissionProgress($request->user(), (int) $round->id);
+        $message = $progress
+            ? "ส่งผลหัวข้อนี้ให้ผู้ประเมิน {$progress['reviewerCount']} คนพร้อมกันแล้ว"
+            : 'บันทึกการประเมินเรียบร้อยแล้ว';
 
         return back()->with('flash', [
             'type' => 'success',
-            'message' => 'บันทึกการประเมินเรียบร้อยแล้ว',
+            'message' => $message,
         ]);
     }
 
@@ -156,8 +171,27 @@ class AssessmentController extends Controller
         ]);
     }
 
+    private function denyLegacyDirectorParallelDecision(Request $request): void
+    {
+        if (! config('director_parallel_assessment.enabled', false)) {
+            return;
+        }
+        $targetId = filter_var($request->input('user_id'), FILTER_VALIDATE_INT);
+        $target = $targetId ? User::find($targetId) : null;
+        if ($target && app(\App\Services\DirectorParallelAssessmentService::class)->configuredFor($target, $this->activeAssessmentRoundId())) {
+            abort(403, 'กรุณาตรวจผ่านหน้าประเมิน ผอ. แบบขนาน');
+        }
+    }
+
     public function approve(Request $request)
     {
+        $this->denyLegacyDirectorParallelDecision($request);
+        if ($request->user()->hasRole('director') && ! $request->attributes->get('director_audit_in_progress')) {
+            return app(\App\Services\DirectorAssessmentAudit::class)->decide(
+                $request, 'approve', fn () => $this->approve($request),
+            );
+        }
+
         $data = $request->validate([
             'user_id' => ['required', 'integer', 'exists:users,id'],
             'competency_id' => ['required', 'integer', 'exists:competencies,id'],
@@ -173,7 +207,8 @@ class AssessmentController extends Controller
         $employee->setAttribute('assessment_round_id', $this->activeAssessmentRoundId());
         $competencyName = $this->competencyName((int) ($data['competency_id'] ?? 0));
         $competencyType = $this->competencyTypeCode((int) $data['competency_id']);
-        $reviewerCanScore = $this->assessmentMethods->isFaculty($this->activeAssessmentRoundId())
+        // University-format competencies (e.g. MC in a faculty round) are approval-only: nobody re-scores them.
+        $reviewerCanScore = $this->usesFacultyRules((int) $data['competency_id'])
             && $this->facultyPermissions->canScore($request->user(), $employee, $competencyType);
         $evidenceRequested = false;
 
@@ -239,7 +274,7 @@ class AssessmentController extends Controller
                 $reviewerScore,
             );
 
-            if ($decision['approved_status'] === 'approved' && $this->assessmentMethods->isFaculty($this->activeAssessmentRoundId())) {
+            if ($decision['approved_status'] === 'approved' && $this->usesFacultyRules((int) $data['competency_id'])) {
                 foreach ($assessmentIds as $assessmentId) {
                     $this->assertFacultyScoresComplete($employee, (int) $assessmentId, (int) $data['competency_id']);
                 }
@@ -296,6 +331,13 @@ class AssessmentController extends Controller
 
     public function reject(Request $request)
     {
+        $this->denyLegacyDirectorParallelDecision($request);
+        if ($request->user()->hasRole('director') && ! $request->attributes->get('director_audit_in_progress')) {
+            return app(\App\Services\DirectorAssessmentAudit::class)->decide(
+                $request, 'reject', fn () => $this->reject($request),
+            );
+        }
+
         $data = $request->validate([
             'user_id' => ['required', 'integer', 'exists:users,id'],
             'competency_id' => ['required', 'integer', 'exists:competencies,id'],
@@ -379,7 +421,7 @@ class AssessmentController extends Controller
      */
     private function returnStatusForRejection(User $employee, int $competencyId, int $reviewStep): string
     {
-        if (! $this->assessmentMethods->isFaculty($this->activeAssessmentRoundId())) {
+        if (! $this->usesFacultyRules($competencyId)) {
             return 'revision_required';
         }
 
@@ -443,7 +485,8 @@ class AssessmentController extends Controller
         $positionIds = $positionTitleId
             ? $this->positionTitles->positionIds($positionTitleId)
             : array_values(array_filter([(int) ($user->position_id ?? 0)]));
-        $competencyIds = $roundId && $positionIds !== []
+        $hasManagementTitle = $positionTitleId && app(\App\Services\SsoWorklineNormalizer::class)->structureType($user->workline) === 'management';
+        $competencyIds = $roundId && ($positionIds !== [] || ($roleKey === 'director' && $positionTitleId) || $hasManagementTitle)
             ? DB::table('position_competencies')
                 ->where('assessment_round_id', $roundId)
                 ->where(function ($query) use ($positionTitleId, $positionIds): void {
@@ -455,6 +498,13 @@ class AssessmentController extends Controller
                 })
                 ->pluck('competency_id')->map(fn ($id): int => (int) $id)->all()
             : [];
+        $employmentTypes = app(\App\Services\EmploymentTypeCompetencyResolver::class);
+        if ($roundId) {
+            $typeIds = $employmentTypes->competencyIds($user, (int) $roundId);
+            if ($typeIds->isNotEmpty()) {
+                $competencyIds = $typeIds->all();
+            }
+        }
         $expectedLevels = $competencyIds === [] ? [] : $this->expectedLevelResolver->forUserCompetencies($user, $competencyIds);
         $competencies = collect($competencyIds)->map(fn (int $id): array => ['expectedLevel' => $expectedLevels[$id] ?? null])->all();
         $roundUser = clone $user;
@@ -497,7 +547,10 @@ class AssessmentController extends Controller
             ]);
         }
 
-        $reviewerSteps = $this->reviewerChainResolver->stepsForUser($roundUser, 'assessment', true);
+        $parallel = app(\App\Services\DirectorParallelAssessmentService::class);
+        $reviewerSteps = $parallel->configuredFor($user, $roundId)
+            ? $parallel->configuredReviewerSteps($user, $roundId)
+            : $this->reviewerChainResolver->stepsForUser($roundUser, 'assessment', true);
         $status = $this->readiness->status(
             $this->readiness->organizationReady($user), $ssoPending, $competencies, $reviewerSteps,
             $roleKey !== 'admin',
@@ -511,6 +564,7 @@ class AssessmentController extends Controller
     private function prepareUserRoundSnapshot(User $user, int $roundId): void
     {
         $this->roundSnapshot->captureIfMissing($user, $roundId);
+        app(\App\Services\DirectorParallelAssessmentService::class)->captureRoute($user, $roundId);
         $snapshot = $this->roundSnapshot->userForRound($user, $roundId);
         $user->forceFill([
             'position_id' => $snapshot->position_id,
@@ -536,6 +590,7 @@ class AssessmentController extends Controller
             (int) $positionTitleId,
             $user->position_id ? (int) $user->position_id : null,
             $roundId,
+            $user->department,
         );
 
         if ($requiredCount <= 0) {
@@ -595,6 +650,7 @@ class AssessmentController extends Controller
         User::whereKey($userId)->lockForUpdate()->firstOrFail();
         DB::table('competencies')->where('id', $competencyId)->lockForUpdate()->first();
         $roundId = $this->activeAssessmentRoundId();
+        app(\App\Services\CompetencyLifecycleService::class)->assertSelfAssessmentAllowed($competencyId, $roundId);
         $checkedIndicators = collect($data['checked_indicators'])
             ->filter()
             ->filter(fn ($checked, string $key): bool => str_starts_with($key, $competencyId.':'))
@@ -621,16 +677,19 @@ class AssessmentController extends Controller
         $submittedStatus = $submit
             ? $this->initialSubmittedStatusForUser($request->user())
             : ($existingStatus === 'revision_required' ? 'revision_required' : 'draft');
-        $actualLevel = $this->assessmentMethods->isFaculty($roundId)
+        $facultyRules = $this->usesFacultyRules($competencyId);
+        $actualLevel = $facultyRules
             ? $this->facultyScorer->scoreForCompetency($competencyId, array_keys($checkedIndicators))
-            : round((float) $data['score'], 2);
+            // University format: 0.25 per behaviour, never above the 5.00 maximum (some competencies have 21 behaviours).
+            : min(5.0, max(0.0, round((float) $data['score'], 2)));
 
+        $parallelEvidenceRequired = $submit && in_array($competencyId,
+            app(\App\Services\DirectorParallelAssessmentService::class)->evidenceRequestsFor($request->user(), $roundId), true);
         if ($submit
-            && $this->assessmentMethods->isFaculty($roundId)
-            && $actualLevel >= AssessmentLevelEvidenceService::FACULTY_EVIDENCE_LEVEL
+            && (($facultyRules && $actualLevel >= AssessmentLevelEvidenceService::FACULTY_EVIDENCE_LEVEL) || $parallelEvidenceRequired)
             && ! ($existingAssessment && $this->levelEvidences->existsFor((int) $existingAssessment->id, $competencyId))) {
             throw ValidationException::withMessages([
-                'evidence' => 'ผลประเมินระดับ 5 ต้องแนบหลักฐานอย่างน้อย 1 รายการก่อนส่ง',
+                'evidence' => $parallelEvidenceRequired ? 'กรุณาแนบหลักฐานที่ผู้ประเมินร้องขอก่อนส่งใหม่' : 'ผลประเมินระดับ 5 ต้องแนบหลักฐานอย่างน้อย 1 รายการก่อนส่ง',
             ]);
         }
         $assessmentAttributes = [
@@ -671,7 +730,7 @@ class AssessmentController extends Controller
             $competencyId
         );
         $gapResult = $this->gapCalculator->calculate(
-            $this->assessmentMethods->forRoundId($roundId)['method'],
+            $this->assessmentMethods->methodForCompetency($roundId, $competencyId),
             $actualLevel,
             $expectedLevel,
         );
@@ -699,7 +758,7 @@ class AssessmentController extends Controller
         $now = now();
         $expectedLevel = $this->expectedLevelResolver->forUserCompetency($employee, $competencyId);
         $roundId = $this->activeAssessmentRoundId();
-        $assessmentMethod = $this->assessmentMethods->forRoundId($roundId)['method'];
+        $assessmentMethod = $this->assessmentMethods->methodForCompetency($roundId, $competencyId);
 
         Assessment::query()
             ->whereIn('id', $assessmentIds)
@@ -736,6 +795,12 @@ class AssessmentController extends Controller
                     'created_at' => $now,
                 ]);
             });
+    }
+
+    /** Faculty scoring rules apply to this competency (not the university format used for MC in a faculty round). */
+    private function usesFacultyRules(int $competencyId): bool
+    {
+        return $this->assessmentMethods->isFacultyCompetency($this->activeAssessmentRoundId(), $competencyId);
     }
 
     private function activeAssessmentRoundId(): int
@@ -817,6 +882,19 @@ class AssessmentController extends Controller
                 ],
                 $values
             );
+
+            DB::table('assessment_review_events')->insert([
+                'assessment_id' => $assessmentId,
+                'competency_id' => $competencyId,
+                'reviewer_id' => $reviewerId,
+                'review_step' => $reviewStep,
+                'decision' => $status,
+                'comment' => $comment === '' ? null : $comment,
+                'score' => $score,
+                'decided_at' => $now,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
 
             $scoreId ??= (int) DB::table('scores')
                 ->where('assessment_id', $assessmentId)
@@ -918,6 +996,9 @@ class AssessmentController extends Controller
 
     private function initialSubmittedStatusForUser($user): string
     {
+        if (app(\App\Services\DirectorParallelAssessmentService::class)->configuredFor($user, $this->activeAssessmentRoundId())) {
+            return 'self_submitted';
+        }
         $steps = $this->reviewerChainResolver->stepsForUser($user);
 
         if ($steps !== []) {

@@ -41,6 +41,9 @@ class IdpCompletionReviewController extends Controller
             $completion = $this->reviewableCompletion($data['completionPublicId']);
             $step = (int) $completion->current_review_step;
             $now = now();
+            $parallel = app(\App\Services\DirectorParallelIdpService::class);
+            $attempt = $parallel->attempt('completion', (int) $completion->id, (int) $completion->submission_version);
+            if ($attempt && $parallel->decide($attempt, auth()->user(), 'approved', $data)) return;
             $this->recordDecision($completion, $step, 'approved', $data, $now);
 
             DB::table('idp_item_completion_submissions')->where('id', $completion->id)->update([
@@ -116,6 +119,9 @@ class IdpCompletionReviewController extends Controller
         DB::transaction(function () use ($data, &$returnedCompletion): void {
             $completion = $this->reviewableCompletion($data['completionPublicId']);
             $now = now();
+            $parallel = app(\App\Services\DirectorParallelIdpService::class);
+            $attempt = $parallel->attempt('completion', (int) $completion->id, (int) $completion->submission_version);
+            if ($attempt) $parallel->decide($attempt, auth()->user(), 'rejected', $data);
             $this->recordDecision($completion, (int) $completion->current_review_step, 'rejected', $data, $now);
             DB::table('idp_item_completion_submissions')->where('id', $completion->id)->update([
                 'status' => 'revision_required',
@@ -180,6 +186,12 @@ class IdpCompletionReviewController extends Controller
         }
 
         $step = (int) ($completion->current_review_step ?? 0);
+        $parallel = app(\App\Services\DirectorParallelIdpService::class);
+        $attempt = $parallel->attempt('completion', (int) $completion->id, (int) $completion->submission_version);
+        if ($attempt) {
+            $parallel->assertActor($attempt, auth()->user());
+            return $completion;
+        }
         $firstStep = $this->reviewWorkflow->firstStep($completion);
         if ($step !== $firstStep
             || $completion->status !== $this->reviewWorkflow->statusForStep($step)

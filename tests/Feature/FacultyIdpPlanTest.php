@@ -32,6 +32,7 @@ class FacultyIdpPlanTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        app(\App\Services\IdpFillMode::class)->save('form');
         Mail::fake();
 
         $this->roundId = DB::table('assessment_rounds')->insertGetId([
@@ -151,6 +152,22 @@ class FacultyIdpPlanTest extends TestCase
         );
     }
 
+    public function test_behavior_selections_survive_faculty_course_normalization_and_reload(): void
+    {
+        app(\App\Services\IdpFillMode::class)->save('quick');
+        $courseId = $this->catalog('หลักสูตรทีม', 'CC-B');
+        $plan = $this->formalPlan($courseId);
+        $plan['activities'][0]['formDetails'] = [
+            '_behaviorPlan' => true, '_saved' => true,
+            'behaviors' => [['key' => 'team-1', 'gapId' => $this->gapIds['CC-B'], 'level' => 1, 'code' => '1.2', 'description' => 'ทำงานร่วมกับทีม']],
+        ];
+        $this->actingAs($this->employee)->postJson(route('employee.idp.draft'), ['items' => [$plan]])->assertOk();
+        $this->get('/dashboard')->assertInertia(fn (Assert $page) => $page
+            ->where('currentUserIdp.items.0.activities.0.formDetails._behaviorPlan', true)
+            ->where('currentUserIdp.items.0.activities.0.formDetails.behaviors.0.gapId', $this->gapIds['CC-B']));
+        $this->post(route('employee.idp.submit-item'), ['item' => $plan])->assertSessionHasNoErrors();
+    }
+
     public function test_complete_formal_draft_edits_reload_with_all_activities_and_failed_gaps(): void
     {
         $courseId = $this->catalog('หลักสูตรทีม', 'CC-B');
@@ -223,6 +240,52 @@ class FacultyIdpPlanTest extends TestCase
             'created_at' => now(),
             'updated_at' => now(),
         ]);
+    }
+
+    public function test_employee_can_type_their_own_other_development_method(): void
+    {
+        $plan = $this->otherPlan('  เข้าร่วมเวทีแลกเปลี่ยนเรียนรู้ของคณะ  ');
+        $this->actingAs($this->employee)
+            ->post(route('employee.idp.submit-item'), ['item' => $plan])
+            ->assertSessionHasNoErrors();
+
+        $activity = DB::table('idp_activities')->first();
+        $this->assertSame('เข้าร่วมเวทีแลกเปลี่ยนเรียนรู้ของคณะ', $activity->activity_name);
+        $this->assertNull($activity->idp_learning_method_id);
+        $this->assertNull($activity->learning_catalog_id);
+        $this->assertSame(
+            DB::table('learning_method_types')->where('key', 'other-learning')->value('id'),
+            $activity->method_type_id,
+        );
+    }
+
+    public function test_other_development_method_needs_a_name_and_no_tool(): void
+    {
+        $this->actingAs($this->employee)
+            ->post(route('employee.idp.submit-item'), ['item' => $this->otherPlan('   ')])
+            ->assertSessionHasErrors('items.0.activities.0.activityName');
+
+        $withTool = $this->otherPlan('อ่านหนังสือ');
+        $withTool['activities'][0]['developmentToolId'] = $this->toolId;
+        $this->post(route('employee.idp.submit-item'), ['item' => $withTool])
+            ->assertSessionHasErrors('items.0.activities.0.methodKey');
+        $this->assertSame(0, DB::table('idp_activities')->count());
+    }
+
+    private function otherPlan(string $name): array
+    {
+        return [
+            'competencyGapId' => $this->gapIds['CC-A'],
+            'goal' => 'พัฒนาสมรรถนะ',
+            'successCriteria' => 'ผ่านเกณฑ์',
+            'activities' => [[
+                'methodKey' => 'other-learning',
+                'developmentToolId' => null,
+                'learningCatalogId' => null,
+                'activityName' => $name,
+                'weightPercent' => 100,
+            ]],
+        ];
     }
 
     private function plan(int $gapId, array $weights): array

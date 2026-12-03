@@ -6,12 +6,6 @@
     </div>
     <div class="action-row">
       <!-- <button class="btn btn-s" type="button" @click="showImport = true"> Import Excel</button> -->
-      <button class="btn btn-s reviewer-template-entry-btn" type="button" @click="openReviewerTemplateModal('assessment')">
-        ลำดับการประเมิน
-      </button>
-      <button class="btn btn-s reviewer-template-entry-btn" type="button" @click="openReviewerTemplateModal('idp')">
-        ลำดับ IDP
-      </button>
       <button class="btn btn-p add-user-btn" type="button" @click="openModal('modal-user')">+ เพิ่มผู้ใช้</button>
     </div>
   </div>
@@ -123,6 +117,7 @@
         <option v-for="role in roleOptions" :key="role" :value="role">
           {{ role }}
         </option>
+        <option v-if="users.some(user => user.r === 'director')" value="ผู้อำนวยการ">ผู้อำนวยการ</option>
       </select>
 
       <select v-model="statusFilter" class="sel status-select">
@@ -298,7 +293,6 @@ type RoleBadge = {
 
 const props = defineProps<{
   openModal: (type: string, data?: unknown) => void;
-  openReviewerTemplateModal: (chainType?: string) => void;
   updateUserStatus: (user: User, callbacks?: {
     onSuccess?: () => void;
     onError?: (errors: Record<string, string>) => void;
@@ -388,7 +382,6 @@ const organizationUnit = (user: User) => {
 };
 const avatarInitial = (user: User) => user.n?.[0] || '?';
 const openModal = (type: string, data?: unknown) => props.openModal(type, data);
-const openReviewerTemplateModal = (chainType?: string) => props.openReviewerTemplateModal(chainType);
 const worklineOptions = computed(() => props.worklines || []);
 const isSupportFilterMode = computed(() => supportWorklineNames.includes(worklineFilter.value));
 const showSupportUnitFilter = computed(() =>
@@ -566,6 +559,8 @@ const roleBadge = (role?: string): RoleBadge => {
       return { label: 'ผู้ดูแลระบบ', className: 'bp' };
     case 'hr':
       return { label: 'งานทรัพยากรบุคคล', className: 'bb' };
+    case 'director':
+      return { label: 'ผู้อำนวยการ', className: '', style: { background: '#fff7ed', color: '#9A3412' } };
     case 'manager':
     case 'dean':
       return {
@@ -727,14 +722,6 @@ const toggleStatus = (user: User) => {
   border-color: #1d4ed8;
   background: #1d4ed8;
   color: #fff;
-}
-
-.reviewer-template-entry-btn {
-  min-width: 136px;
-  justify-content: center;
-  border-color: #cbd5e1;
-  background: #fff;
-  color: #334155;
 }
 
 .user-dashboard-grid {

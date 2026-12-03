@@ -148,6 +148,87 @@ class FcTopicSelectionFlowTest extends TestCase
         ]);
     }
 
+    public function test_hr_assigned_round_exposes_all_assigned_fc_and_skips_topic_approval(): void
+    {
+        Mail::fake();
+
+        $roundId = DB::table('assessment_rounds')->insertGetId([
+            'topic_assignment_mode' => 'hr_assigned',
+            'name' => 'รอบทดสอบ FC',
+            'year' => 2569,
+            'self_assess_start' => now()->subMonth()->toDateString(),
+            'self_assess_end' => now()->addMonth()->toDateString(),
+            'supervisor_assess_end' => now()->addMonths(2)->toDateString(),
+            'is_active' => true,
+            'snapshot_required' => false,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        [$positionId, $ccId, $selectedFcId, $otherFcId] = $this->positionWithCompetencies($roundId);
+
+        DB::table('position_fc_selection_rules')->insert([
+            'assessment_round_id' => $roundId,
+            'position_id' => $positionId,
+            'required_fc_count' => 1,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $supervisor = User::factory()->create([
+            'role_id' => $this->roleId('supervisor'),
+        ]);
+        $employee = User::factory()->create([
+            'role_id' => $this->roleId('employee'),
+            'position_id' => $positionId,
+            'is_active' => true,
+        ]);
+        $worklineId = (int) DB::table('worklines')->value('id');
+        $position = DB::table('positions')->where('id', $positionId)->first();
+        $levelId = DB::table('levels')->insertGetId([
+            'workline_id' => $worklineId,
+            'name' => 'FC Test Level',
+            'expected_level' => 2,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $employee->forceFill([
+            'workline' => DB::table('worklines')->where('id', $worklineId)->value('name'),
+            'department' => DB::table('job_families')->where('id', $position->job_family_id)->value('name'),
+            'position' => $position->name,
+            'level' => 'FC Test Level',
+            'level_id' => $levelId,
+        ])->save();
+        DB::table('user_reviewer_steps')->insert([
+            'user_id' => $employee->id,
+            'reviewer_id' => $supervisor->id,
+            'step_order' => 1,
+            'chain_type' => 'assessment',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->actingAs($employee)->get(route('dashboard'))->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('currentUserFcTopicSelection.requiredCount', 0)
+                ->where('currentUserFcTopicSelection.status', 'not_required'));
+
+        // The old selection limit is one, but both HR-assigned FC topics must be assessable.
+        foreach ([$ccId, $selectedFcId, $otherFcId] as $competencyId) {
+            $this->post(route('assessments.save'), [
+                'competency_id' => $competencyId, 'checked_indicators' => [], 'score' => 0, 'note' => '',
+            ])->assertSessionHasNoErrors();
+            $this->assertDatabaseHas('assessments', [
+                'user_id' => $employee->id, 'assessment_round_id' => $roundId,
+                'competency_id' => $competencyId,
+            ]);
+        }
+        $this->post(route('employee.fc-topic-selection.submit'), [
+            'competency_ids' => [$selectedFcId],
+        ])->assertSessionHasErrors('competency_ids');
+        $this->assertDatabaseCount('fc_topic_selections', 0);
+    }
+
     public function test_employee_must_get_first_supervisor_approval_for_fc_topics_before_assessment(): void
     {
         Mail::fake();

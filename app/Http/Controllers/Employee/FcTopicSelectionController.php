@@ -31,6 +31,12 @@ class FcTopicSelectionController extends Controller
     {
         $user = $request->user();
         $roundId = $this->activeRoundId();
+        if (! $this->fcSelectionRules->selectionApplies($roundId)) {
+            throw ValidationException::withMessages([
+                'competency_ids' => 'รอบรูปแบบคณะไม่ต้องเลือกหัวข้อ FC',
+            ]);
+        }
+
         $user = $this->roundSnapshot->userForRound($user, $roundId);
         $positionId = (int) ($user->position_id ?? 0);
         $positionTitleId = $this->positionTitles->forUser($user);
@@ -61,6 +67,7 @@ class FcTopicSelectionController extends Controller
             $positionTitleId,
             $user->position_id ? (int) $user->position_id : null,
             $roundId,
+            $user->department,
         );
         if ($requiredCount <= 0) {
             throw ValidationException::withMessages([
@@ -80,7 +87,8 @@ class FcTopicSelectionController extends Controller
             ]);
         }
 
-        $availableIds = $this->availableFcCompetencyIds($positionTitleId, $roundId);
+        $availableIds = $this->availableFcCompetencyIds($positionTitleId, $roundId)
+            ->diff(app(\App\Services\CompetencyLifecycleService::class)->retiredIds($roundId));
         $invalidIds = $selectedIds->diff($availableIds);
 
         if ($invalidIds->isNotEmpty()) {
@@ -100,6 +108,9 @@ class FcTopicSelectionController extends Controller
         }
 
         $selectionId = DB::transaction(function () use ($user, $positionId, $positionTitleId, $roundId, $selectedIds, $firstReviewerId): int {
+            $lifecycle = app(\App\Services\CompetencyLifecycleService::class);
+            $lifecycle->lockCompetencies($selectedIds->all());
+            $lifecycle->assertAssignable($selectedIds->all(), $roundId);
             $now = now();
             DB::table('fc_topic_selections')->updateOrInsert(
                 [

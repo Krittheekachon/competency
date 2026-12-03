@@ -12,6 +12,87 @@ class HrAssessmentRoundTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_hr_can_create_rounds_with_either_topic_assignment_mode_and_fixed_is_default(): void
+    {
+        $hr = User::factory()->create(['role_id' => $this->roleId('hr')]);
+        $this->actingAs($hr);
+        foreach (['hr_assigned', 'employee_choice', null] as $index => $mode) {
+            $payload = ['name' => 'Topic mode '.$index, 'is_active' => false];
+            if ($mode !== null) $payload['topic_assignment_mode'] = $mode;
+            $this->post(route('hr.assessment-rounds.store'), $payload)->assertSessionHasNoErrors();
+            $this->assertDatabaseHas('assessment_rounds', [
+                'name' => $payload['name'], 'topic_assignment_mode' => $mode ?? 'hr_assigned',
+            ]);
+        }
+        $this->post(route('hr.assessment-rounds.store'), [
+            'name' => 'Invalid topic mode', 'is_active' => false, 'topic_assignment_mode' => 'invalid',
+        ])->assertSessionHasErrors('topic_assignment_mode');
+    }
+
+    public function test_hr_can_change_topic_mode_before_work_begins_but_not_after_fc_submission(): void
+    {
+        $hr = User::factory()->create(['role_id' => $this->roleId('hr')]);
+        $round = $this->round('Topic assignment lock', 2569, false);
+        $payload = ['name' => 'Topic assignment lock', 'is_active' => false, 'topic_assignment_mode' => 'hr_assigned'];
+        $this->actingAs($hr)->put(route('hr.assessment-rounds.update', $round), $payload)->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('assessment_rounds', ['id' => $round, 'topic_assignment_mode' => 'hr_assigned']);
+        $payload['topic_assignment_mode'] = 'employee_choice';
+        $this->put(route('hr.assessment-rounds.update', $round), $payload)->assertSessionHasNoErrors();
+        DB::table('fc_topic_selections')->insert([
+            'assessment_round_id' => $round, 'user_id' => $hr->id, 'status' => 'submitted',
+        ]);
+        $payload['topic_assignment_mode'] = 'hr_assigned';
+        $this->put(route('hr.assessment-rounds.update', $round), $payload)->assertSessionHasErrors('topic_assignment_mode');
+        $this->assertDatabaseHas('assessment_rounds', ['id' => $round, 'topic_assignment_mode' => 'employee_choice']);
+    }
+
+    public function test_topic_mode_is_locked_after_assessment_starts_but_other_round_fields_remain_editable(): void
+    {
+        $hr = User::factory()->create(['role_id' => $this->roleId('hr')]);
+        $round = $this->round('Started topic mode', 2569, false);
+        DB::table('user_round_profiles')->insert([
+            'assessment_round_id' => $round, 'user_id' => $hr->id, 'captured_at' => now(),
+        ]);
+        $payload = ['name' => 'Started topic mode', 'is_active' => false, 'topic_assignment_mode' => 'hr_assigned'];
+        $this->actingAs($hr)->put(route('hr.assessment-rounds.update', $round), $payload)->assertSessionHasErrors('topic_assignment_mode');
+        $payload['topic_assignment_mode'] = 'employee_choice';
+        $payload['name'] = 'Renamed round';
+        $this->put(route('hr.assessment-rounds.update', $round), $payload)->assertSessionHasNoErrors();
+        $this->get(route('dashboard'))->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->where('assessmentRounds.0.topicAssignmentMode', 'employee_choice')
+            ->where('assessmentRounds.0.topicAssignmentLocked', true));
+    }
+
+    public function test_closed_round_cannot_be_reopened_through_either_endpoint(): void
+    {
+        $hr = User::factory()->create(['role_id' => $this->roleId('hr')]);
+        $round = $this->round('Permanent closure', 2569, true);
+        $this->actingAs($hr)->patch(route('hr.assessment-rounds.close', $round))->assertSessionHasNoErrors();
+        $closedAt = DB::table('assessment_rounds')->where('id', $round)->value('closed_at');
+        $this->assertNotNull($closedAt);
+        $this->patch(route('hr.assessment-rounds.activate', $round))->assertSessionHasErrors('round');
+        $payload = [
+            'name' => 'Permanent closure', 'self_assess_start' => '2026-10-01',
+            'self_assess_end' => '2026-10-15', 'supervisor_assess_end' => '2026-10-31',
+            'is_active' => true,
+        ];
+        $this->put(route('hr.assessment-rounds.update', $round), $payload)->assertSessionHasErrors('round');
+        $payload['is_active'] = false;
+        $this->put(route('hr.assessment-rounds.update', $round), $payload)->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('assessment_rounds', ['id' => $round, 'is_active' => false, 'closed_at' => $closedAt]);
+    }
+
+    public function test_saving_active_round_as_inactive_closes_it_permanently(): void
+    {
+        $hr = User::factory()->create(['role_id' => $this->roleId('hr')]);
+        $round = $this->round('Close from editor', 2569, true);
+        $this->actingAs($hr)->put(route('hr.assessment-rounds.update', $round), [
+            'name' => 'Close from editor', 'is_active' => false,
+        ])->assertSessionHasNoErrors();
+        $this->assertNotNull(DB::table('assessment_rounds')->where('id', $round)->value('closed_at'));
+        $this->patch(route('hr.assessment-rounds.activate', $round))->assertSessionHasErrors('round');
+    }
+
     public function test_hr_can_create_an_active_assessment_round_and_previous_round_is_closed(): void
     {
         $hr = User::factory()->create(['role_id' => $this->roleId('hr')]);
@@ -41,6 +122,7 @@ class HrAssessmentRoundTest extends TestCase
             'is_active' => true,
         ]);
         $this->assertDatabaseHas('assessment_rounds', ['id' => $oldRound, 'is_active' => false]);
+        $this->assertNotNull(DB::table('assessment_rounds')->where('id', $oldRound)->value('closed_at'));
         $this->assertSame(1, DB::table('assessment_rounds')->where('is_active', true)->count());
     }
 
@@ -122,6 +204,7 @@ class HrAssessmentRoundTest extends TestCase
             ->assertRedirect();
 
         $this->assertDatabaseHas('assessment_rounds', ['id' => $first, 'is_active' => false]);
+        $this->assertNotNull(DB::table('assessment_rounds')->where('id', $first)->value('closed_at'));
         $this->assertDatabaseHas('assessment_rounds', ['id' => $second, 'is_active' => true]);
 
         $this->actingAs($hr)

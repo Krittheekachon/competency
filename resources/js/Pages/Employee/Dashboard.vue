@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { Head, router, usePage } from '@inertiajs/vue3';
 import SidebarBrand from '../../Components/SidebarBrand.vue';
+import DirectorParallelNavigation from '../../Components/DirectorParallelNavigation.vue';
 import MobileSidebarClose from '../../Components/MobileSidebarClose.vue';
 import PageTitleBlock from '../../Components/PageTitleBlock.vue';
 import {
@@ -193,6 +194,7 @@ const logout = () => router.post(route('logout'));
             </button>
 
             <div class="sb-nav">
+                <DirectorParallelNavigation />
                 <div v-for="(section, sectionIndex) in employeeNavSections" :key="sectionIndex">
                     <div class="nav-sec">{{ section.sec }}</div>
                     <div
@@ -262,7 +264,7 @@ const logout = () => router.post(route('logout'));
                     :activities="page.props.currentUserApprovedIdpActivities || []"
                 />
 
-                <EmployeeIDPDetail v-else-if="activePage === 'emp-idp-detail'" :activities="page.props.currentUserApprovedIdpActivities || []" />
+                <EmployeeIDPDetail v-else-if="activePage === 'emp-idp-detail'" />
 
                 <FcTopicApproval
                     v-else-if="activePage === 'emp-fc-topic-approval' && fcTopicApprovalModule.enabled"

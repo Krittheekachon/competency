@@ -56,7 +56,7 @@ class FacultyIdpPlanService
         if (! $hasSnapshot) {
             $pending[] = 'ยังไม่มีข้อมูลตำแหน่งและสายผู้ประเมินประจำรอบ';
         }
-        $fcCount = app(FcSelectionRuleResolver::class)->requiredCount((int) $titleId, $user->position_id, $roundId);
+        $fcCount = app(FcSelectionRuleResolver::class)->requiredCount((int) $titleId, $user->position_id, $roundId, $user->department);
         if ($fcCount > 0) {
             $selection = DB::table('fc_topic_selections')
                 ->where('user_id', $userId)
@@ -81,14 +81,32 @@ class FacultyIdpPlanService
             ->where('a.user_id', $userId)->where('a.assessment_round_id', $roundId)
             ->get(['a.competency_id', 'a.status', 'g.status as gap_status', 'g.expected_level', 'g.actual_level'])
             ->keyBy('competency_id');
+        // Setup problems (not assessment progress) found so far.
+        $blockers = $pending;
+        // Per-topic assessment progress drives the "assessment not finished yet" view.
+        $topics = [];
         foreach ($required as $topic) {
             $result = $results->get($topic->id);
-            if (! $result || ! in_array($result->status, ['approved', 'dean_approved'], true)
-                || ! in_array($result->gap_status, ['approved', 'dean_approved'], true)
-                || ! ($result->expected_level > 0) || $result->actual_level === null) {
+            $approved = $result
+                && in_array($result->status, ['approved', 'dean_approved'], true)
+                && in_array($result->gap_status, ['approved', 'dean_approved'], true)
+                && $result->expected_level > 0 && $result->actual_level !== null;
+            if (! $approved) {
                 $pending[] = $topic->name;
             }
+            $topics[] = [
+                'id' => (int) $topic->id,
+                'name' => $topic->name,
+                'status' => match (true) {
+                    $approved => 'approved',
+                    ! $result => 'not_started',
+                    in_array($result->status, ['draft', 'evidence_required'], true) => 'in_progress',
+                    default => 'reviewing',
+                },
+            ];
         }
+        $assessmentTopics = collect($topics);
+        $assessmentDone = $assessmentTopics->isNotEmpty() && $assessmentTopics->every(fn ($t) => $t['status'] === 'approved');
         $lockedItems = DB::table('idp_items as i')
             ->join('idps as p', 'p.id', '=', 'i.idp_id')
             ->where('p.user_id', $userId)->where('p.assessment_round_id', $roundId)
@@ -121,6 +139,14 @@ class FacultyIdpPlanService
             'pending' => $pending,
             'missingGaps' => $missing->values()->all(),
             'requiredCompetencyIds' => $required->pluck('id')->values()->all(),
+            // 'assessing' = round data is fine but approved results are not complete yet.
+            'blockers' => $blockers,
+            'assessmentComplete' => $assessmentDone,
+            'assessment' => [
+                'total' => $assessmentTopics->count(),
+                'approved' => $assessmentTopics->where('status', 'approved')->count(),
+                'topics' => $assessmentTopics->values()->all(),
+            ],
         ];
     }
 

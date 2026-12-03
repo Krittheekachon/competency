@@ -15,6 +15,16 @@ class AssessmentRoundSnapshotService
         }
 
         DB::transaction(function () use ($user, $roundId): void {
+            $parallel = app(DirectorParallelAssessmentService::class);
+            if ($parallel->configuredFor($user, $roundId)) {
+                // Serialize the new profile and parallel snapshot with admin route changes.
+                DB::table('users')->where('id', $user->id)->lockForUpdate()->first();
+                if (! $parallel->configuredFor($user, $roundId)) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'assessment' => 'สายประเมินเปลี่ยนแล้ว กรุณาโหลดข้อมูลใหม่ก่อนเริ่มประเมิน',
+                    ]);
+                }
+            }
             $created = DB::table('user_round_profiles')->insertOrIgnore([
                 'assessment_round_id' => $roundId,
                 'user_id' => $user->id,
@@ -34,17 +44,23 @@ class AssessmentRoundSnapshotService
                 return;
             }
 
+            // Opt-in director routes keep their own frozen parallel snapshot.
+            if (config('director_parallel_assessment.enabled', false)) {
+                app(DirectorParallelAssessmentService::class)->captureRoute($user, $roundId);
+            }
+
             $steps = DB::table('user_reviewer_steps')
                 ->where('user_id', $user->id)
                 ->orderBy('chain_type')
                 ->orderBy('step_order')
-                ->get(['chain_type', 'step_order', 'reviewer_id'])
+                ->get(['chain_type', 'step_order', 'reviewer_id', 'scoring_types'])
                 ->map(fn (object $step): array => [
                     'assessment_round_id' => $roundId,
                     'user_id' => $user->id,
                     'chain_type' => $step->chain_type,
                     'step_order' => $step->step_order,
                     'reviewer_id' => $step->reviewer_id,
+                    'scoring_types' => $step->scoring_types,
                     'created_at' => now(),
                     'updated_at' => now(),
                 ])

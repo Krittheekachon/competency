@@ -8,6 +8,8 @@ use App\Services\NotificationService;
 use App\Services\OrganizationChartService;
 use App\Services\OrganizationReviewerDefaults;
 use App\Services\PositionTitleResolver;
+use App\Services\ReviewerChainResolver;
+use App\Services\ReviewerChainWriter;
 use App\Services\ReviewerTemplateResolver;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -38,7 +40,7 @@ class UserController extends Controller
                 'password' => Hash::make($data['password']),
             ]);
 
-            $this->syncReviewerSteps($user, $data['reviewer_ids'] ?? [], 'assessment');
+            $this->syncReviewerSteps($user, $data['reviewer_ids'] ?? [], 'assessment', $data['reviewer_scoring'] ?? $this->templateScoring($data['reviewer_template_id'] ?? null));
             $this->syncReviewerSteps($user, $data['idp_reviewer_ids'] ?? [], 'idp');
         });
 
@@ -61,7 +63,7 @@ class UserController extends Controller
                 $attributes['password'] = Hash::make($data['password']);
             }
             $user->update($attributes);
-            $this->syncReviewerSteps($user, $data['reviewer_ids'] ?? [], 'assessment');
+            $this->syncReviewerSteps($user, $data['reviewer_ids'] ?? [], 'assessment', $data['reviewer_scoring'] ?? $this->templateScoring($data['reviewer_template_id'] ?? null));
             $this->syncReviewerSteps($user, $data['idp_reviewer_ids'] ?? [], 'idp');
 
             if (! ($data['preserve_existing_structure'] ?? false)) {
@@ -165,19 +167,24 @@ class UserController extends Controller
             ],
             'ph' => ['nullable', 'regex:/^0\d{2}-\d{3}-\d{4}$/'],
             'w' => [Rule::excludeIf($preserveExistingStructure), Rule::requiredIf(fn () => $request->input('r') !== 'dean'), 'nullable', 'string', 'max:120'],
-            'd' => [Rule::excludeIf($preserveExistingStructure), Rule::requiredIf(fn () => $this->normalizeRoleKey((string) $request->input('r')) !== 'dean' && ! $this->isManagementExecutive($request->input('r'), $request->input('w'))), 'nullable', 'string', 'max:255'],
+            'd' => [Rule::excludeIf($preserveExistingStructure), Rule::requiredIf(fn () => ! in_array($this->normalizeRoleKey((string) $request->input('r')), ['dean', 'director'], true) && ! $this->isManagementExecutive($request->input('r'), $request->input('w'))), 'nullable', 'string', 'max:255'],
             'position_title_id' => ['nullable', 'integer', 'exists:position_titles,id'],
             'p' => [Rule::excludeIf($preserveExistingStructure), Rule::requiredIf(fn () => $this->normalizeRoleKey((string) $request->input('r')) !== 'dean' && ($this->isManagementExecutive($request->input('r'), $request->input('w')) || ! $this->allowsMissingPositionFields($request))), 'nullable', 'string', 'max:120'],
-            'l' => [Rule::excludeIf($preserveExistingStructure), Rule::requiredIf(fn () => ! $this->allowsMissingPositionFields($request)), 'nullable', 'string', 'max:120'],
+            'l' => [Rule::excludeIf($preserveExistingStructure), Rule::requiredIf(fn () => ! $this->allowsMissingPositionFields($request)
+                && app(\App\Services\SsoWorklineNormalizer::class)->structureType($request->input('w')) !== 'management'), 'nullable', 'string', 'max:120'],
             'r' => ['required', Rule::in($roleKeys)],
             'preserve_existing_structure' => ['sometimes', 'boolean'],
             'reviewer_ids' => ['nullable', 'array'],
             'reviewer_ids.*' => ['nullable', 'integer', 'exists:users,id'],
             'reviewer_template_id' => ['nullable', 'integer'],
+            'reviewer_scoring' => ['nullable', 'array'],
+            'reviewer_scoring.*' => ['nullable', 'array'],
+            'reviewer_scoring.*.*' => ['string', Rule::in(['CC', 'FC', 'MC'])],
             'idp_reviewer_ids' => ['nullable', 'array'],
             'idp_reviewer_ids.*' => ['nullable', 'integer', 'exists:users,id'],
             'idp_reviewer_template_id' => ['nullable', 'integer'],
             'act' => ['boolean'],
+            'employment_type_id' => ['nullable', 'integer', 'exists:employment_types,id'],
         ], [
             'ph.regex' => 'กรุณากรอกเบอร์โทรศัพท์ในรูปแบบ 0xx-xxx-xxxx',
         ]);
@@ -196,6 +203,10 @@ class UserController extends Controller
         } else {
             $data = $this->validatedStructureData($data);
         }
+        if ($data['r'] === 'director') {
+            $data['d'] = null;
+            $data['_position_id'] = null;
+        }
         $data['reviewer_ids'] = $this->normalizeReviewerIds($data, $user, 'reviewer_ids', 'reviewer_template_id', 'assessment');
         if ($data['reviewer_ids'] === [] && blank($data['reviewer_template_id'] ?? null)) {
             $organizationUser = $user ?: new User([
@@ -210,6 +221,9 @@ class UserController extends Controller
             );
             $data['reviewer_ids'] = $defaults['reviewerIds'];
         }
+        if ($data['r'] === 'director') {
+            $data['reviewer_scoring'] = array_fill_keys($data['reviewer_ids'], ['CC', 'FC', 'MC']);
+        }
         $data['idp_reviewer_ids'] = $this->normalizeReviewerIds($data, $user, 'idp_reviewer_ids', 'idp_reviewer_template_id', 'idp');
         if ($data['idp_reviewer_ids'] === [] && blank($data['idp_reviewer_template_id'] ?? null)) {
             $data['idp_reviewer_ids'] = $data['reviewer_ids'];
@@ -220,8 +234,10 @@ class UserController extends Controller
 
     private function isManagementExecutive(?string $role, ?string $workline): bool
     {
-        return in_array($this->normalizeRoleKey((string) $role), ['dean', 'deputy_dean', 'assistant_dean'], true)
-            && app(\App\Services\SsoWorklineNormalizer::class)->structureType($workline) === 'management';
+        return $role === 'director' || (
+            in_array($this->normalizeRoleKey((string) $role), ['dean', 'deputy_dean', 'assistant_dean'], true)
+            && app(\App\Services\SsoWorklineNormalizer::class)->structureType($workline) === 'management'
+        );
     }
 
     private function allowsMissingPositionFields(Request $request): bool
@@ -230,20 +246,8 @@ class UserController extends Controller
         if ($roleKey === 'dean') return true;
         if ($this->isManagementExecutive($roleKey, $request->input('w'))) return true;
 
-        if (! in_array($roleKey, ['division_head', 'dept_head'], true)) {
-            return false;
-        }
-
-        $workline = (string) $request->input('w', '');
-        if (! in_array($workline, ['สายสนับสนุน', 'สายงานสนับสนุน'], true)) {
-            return false;
-        }
-
-        $pathCount = count(array_filter(array_map('trim', explode(' > ', (string) $request->input('d', '')))));
-
-        return $roleKey === 'division_head'
-            ? $pathCount >= 1 && $pathCount < 3
-            : $pathCount === 2;
+        // Every support-line user, whatever the role, sits at ฝ่าย > งาน > หน่วย with a position and level.
+        return false;
     }
 
     private function assertReviewerTemplateIsValid(mixed $templateId, string $chainType, string $field): void
@@ -311,6 +315,9 @@ class UserController extends Controller
             'is_active' => $data['act'] ?? true,
         ];
 
+        if (Schema::hasColumn('users', 'employment_type_id') && array_key_exists('employment_type_id', $data)) {
+            $attributes['employment_type_id'] = $data['employment_type_id'] ?: null;
+        }
         if (Schema::hasColumn('users', 'idp_reviewer_template_id')) {
             $attributes['idp_reviewer_template_id'] = $data['idp_reviewer_template_id'] ?? null;
         }
@@ -377,7 +384,16 @@ class UserController extends Controller
             if ($titles->count() !== 1) {
                 throw ValidationException::withMessages(['p' => 'กรุณาเลือกตำแหน่งจากทะเบียนของสายบริหารที่เลือก']);
             }
-            $data['d'] = null;
+            // An executive keeps the academic department they belong to (optional).
+            $homeDepartment = $roleKey === 'director' ? '' : trim((string) ($data['d'] ?? ''));
+            if ($homeDepartment !== '' && ! DB::table('job_families')
+                ->join('worklines', 'job_families.workline_id', '=', 'worklines.id')
+                ->whereIn('worklines.name', ['สายวิชาการ', 'สายงานวิชาการ', 'วิชาการ'])
+                ->where('job_families.name', $homeDepartment)
+                ->exists()) {
+                throw ValidationException::withMessages(['d' => 'กรุณาเลือกภาควิชาที่สังกัดจากสายวิชาการ']);
+            }
+            $data['d'] = $homeDepartment !== '' ? $homeDepartment : null;
             $data['p'] = $titles->first()->name;
             $data['_position_id'] = null;
             $data['_position_title_id'] = $titles->first()->id;
@@ -425,13 +441,14 @@ class UserController extends Controller
             ]);
         }
 
+        $data['l'] ??= null;
         $levelId = DB::table('levels')
             ->where('workline_id', $worklineId)
             ->where('name', $data['l'])
             ->whereNull('job_family_id')
             ->value('id');
 
-        if (! $levelId) {
+        if (! $levelId && ! (blank($data['l']) && app(\App\Services\SsoWorklineNormalizer::class)->structureType($data['w']) === 'management')) {
             throw ValidationException::withMessages([
                 'l' => 'กรุณาเลือกระดับตำแหน่งที่กำหนดไว้ในสายงานนี้',
             ]);
@@ -445,84 +462,25 @@ class UserController extends Controller
 
     private function validatedSupportStructureData(array $data, int $worklineId): array
     {
-        $roleKey = $this->normalizeRoleKey($data['r']);
+        // Everyone sits at ฝ่าย > งาน > หน่วย; only a head of งาน (supervisor) stops at ฝ่าย > งาน.
         $path = array_values(array_filter(array_map('trim', explode(' > ', $data['d']))));
-        $pathCount = count($path);
-        if ($pathCount < 1 || $pathCount > 3) {
-            throw ValidationException::withMessages(['d' => 'กรุณาเลือกฝ่าย งาน และหน่วยให้ครบถ้วน']);
+        $isWorkHead = in_array($data['r'] ?? null, \App\Services\SupportUnitResolver::WORK_LEVEL_ROLES, true);
+        if (count($path) !== 3 && ! ($isWorkHead && count($path) === 2)) {
+            throw ValidationException::withMessages(['d' => $isWorkHead
+                ? 'กรุณาเลือกฝ่ายและงานที่ดูแล'
+                : 'กรุณาเลือกฝ่าย งาน และหน่วยให้ครบถ้วน']);
         }
 
-        if ($pathCount < 3) {
-            if ($pathCount === 1 && $roleKey !== 'division_head') {
-                throw ValidationException::withMessages(['d' => 'กรุณาเลือกฝ่าย งาน และหน่วยให้ครบถ้วน']);
-            }
-
-            if ($pathCount === 2 && ! in_array($roleKey, ['division_head', 'dept_head'], true)) {
-                throw ValidationException::withMessages(['d' => 'กรุณาเลือกฝ่าย งาน และหน่วยให้ครบถ้วน']);
-            }
-
-            $departmentExists = DB::table('support_departments')
-                ->where('name', $path[0])
-                ->exists();
-            if (! $departmentExists) {
-                throw ValidationException::withMessages(['d' => 'กรุณาเลือกฝ่ายที่กำหนดไว้ในระบบ']);
-            }
-
-            if ($pathCount === 2) {
-                $workExists = DB::table('support_works')
-                    ->join('support_departments', 'support_works.support_department_id', '=', 'support_departments.id')
-                    ->where('support_departments.name', $path[0])
-                    ->where('support_works.name', $path[1])
-                    ->exists();
-
-                if (! $workExists) {
-                    throw ValidationException::withMessages(['d' => 'กรุณาเลือกงานที่กำหนดไว้ในฝ่ายนี้']);
-                }
-            }
-
-            if (filled($data['p'] ?? null) || filled($data['l'] ?? null)) {
-                if (filled($data['p'] ?? null)) {
-                    if ($pathCount < 2) {
-                        throw ValidationException::withMessages(['p' => 'กรุณาเลือกงานก่อนเลือกตำแหน่ง']);
-                    }
-
-                    $positionId = $this->positionIdForSupportWork($worklineId, $path[0], $path[1], (string) $data['p']);
-                    if (! $positionId) {
-                        throw ValidationException::withMessages(['p' => 'กรุณาเลือกตำแหน่งที่กำหนดไว้ในงานนี้']);
-                    }
-                    $data['_position_id'] = $positionId;
-                } else {
-                    $data['p'] = null;
-                    $data['_position_id'] = null;
-                }
-
-                $data['_level_id'] = $this->levelIdForWorkline($worklineId, (string) ($data['l'] ?? ''));
-
-                return $data;
-            }
-
-            $data['p'] = null;
-            $data['l'] = null;
-            $data['_position_id'] = null;
-            $data['_level_id'] = null;
-
-            return $data;
+        $divisionName = $path[0];
+        $workName = $path[1];
+        $unitName = $path[2] ?? null;
+        if (! app(\App\Services\SupportUnitResolver::class)->isPlaced($data['d'], $data['r'] ?? null)) {
+            throw ValidationException::withMessages(['d' => $unitName === null
+                ? 'กรุณาเลือกงานที่กำหนดไว้ในฝ่ายนี้'
+                : 'กรุณาเลือกหน่วยที่กำหนดไว้ในฝ่ายและงานนี้']);
         }
 
-        [$divisionName, $workName, $unitName] = $path;
-        $unitId = DB::table('support_units')
-            ->join('support_works', 'support_units.support_work_id', '=', 'support_works.id')
-            ->join('support_departments', 'support_works.support_department_id', '=', 'support_departments.id')
-            ->where('support_departments.name', $divisionName)
-            ->where('support_works.name', $workName)
-            ->where('support_units.name', $unitName)
-            ->value('support_units.id');
-
-        if (! $unitId) {
-            throw ValidationException::withMessages(['d' => 'กรุณาเลือกหน่วยที่กำหนดไว้ในฝ่ายและงานนี้']);
-        }
-
-        [$positionId, $levelId] = $this->validatePositionAndLevelForSupportWork($data, $worklineId, $divisionName, $workName);
+        [$positionId, $levelId] = $this->validatePositionAndLevelForSupportWork($data, $worklineId, $divisionName, $workName, $unitName);
 
         $data['_position_id'] = $positionId;
         $data['_level_id'] = $levelId;
@@ -530,9 +488,9 @@ class UserController extends Controller
         return $data;
     }
 
-    private function validatePositionAndLevelForSupportWork(array $data, int $worklineId, string $divisionName, string $workName): array
+    private function validatePositionAndLevelForSupportWork(array $data, int $worklineId, string $divisionName, string $workName, ?string $unitName = null): array
     {
-        $positionId = $this->positionIdForSupportWork($worklineId, $divisionName, $workName, (string) ($data['p'] ?? ''));
+        $positionId = $this->positionIdForSupportWork($worklineId, $divisionName, $workName, (string) ($data['p'] ?? ''), $unitName);
         if (! $positionId) {
             throw ValidationException::withMessages(['p' => 'กรุณาเลือกตำแหน่งที่กำหนดไว้ในงานนี้']);
         }
@@ -587,7 +545,11 @@ class UserController extends Controller
         return $positionId ? (int) $positionId : null;
     }
 
-    private function positionIdForSupportWork(int $worklineId, string $divisionName, string $workName, string $positionName): ?int
+    /**
+     * Support positions are global; the user's unit is stored in users.department. A legacy
+     * unit-scoped position is used only when no global one exists, and then from the user's own unit.
+     */
+    private function positionIdForSupportWork(int $worklineId, string $divisionName, string $workName, string $positionName, ?string $unitName = null): ?int
     {
         $globalPositionId = DB::table('positions')
             ->join('job_families', 'positions.job_family_id', '=', 'job_families.id')
@@ -607,6 +569,7 @@ class UserController extends Controller
             ->join('support_departments', 'support_works.support_department_id', '=', 'support_departments.id')
             ->where('support_departments.name', $divisionName)
             ->where('support_works.name', $workName)
+            ->when($unitName !== null, fn ($query) => $query->where('support_units.name', $unitName))
             ->where('positions.name', $positionName)
             ->orderBy('positions.id')
             ->value('positions.id');
@@ -657,42 +620,29 @@ class UserController extends Controller
         return $reviewerIds->all();
     }
 
-    private function syncReviewerSteps(User $user, array $reviewerIds, string $chainType): void
+    /**
+     * Scoring grants come from the preset chain the admin picked (reviewer_id => types). Without a preset the
+     * grants already stored for the same reviewers are kept (null).
+     *
+     * @return array<int, array<int, string>>|null
+     */
+    private function templateScoring(mixed $templateId): ?array
     {
-        if (! Schema::hasTable('user_reviewer_steps')) {
-            return;
+        if (blank($templateId) || ! is_numeric($templateId)) {
+            return null;
         }
 
-        $deleteQuery = DB::table('user_reviewer_steps')->where('user_id', $user->id);
-        if (Schema::hasColumn('user_reviewer_steps', 'chain_type')) {
-            $deleteQuery->where('chain_type', $chainType);
-        }
-        $deleteQuery->delete();
-
-        $now = now();
-        $rows = collect($reviewerIds)
-            ->filter()
-            ->values()
-            ->map(function (int $reviewerId, int $index) use ($user, $chainType, $now): array {
-                $row = [
-                    'user_id' => $user->id,
-                    'step_order' => $index + 1,
-                    'reviewer_id' => $reviewerId,
-                    'created_at' => $now,
-                    'updated_at' => $now,
-                ];
-
-                if (Schema::hasColumn('user_reviewer_steps', 'chain_type')) {
-                    $row['chain_type'] = $chainType;
-                }
-
-                return $row;
-            })
+        return DB::table('reviewer_chain_template_steps')
+            ->where('template_id', (int) $templateId)
+            ->whereNotNull('reviewer_id')
+            ->pluck('scoring_types', 'reviewer_id')
+            ->map(fn ($value): array => ReviewerChainResolver::parseScoringTypes($value))
             ->all();
+    }
 
-        if ($rows !== []) {
-            DB::table('user_reviewer_steps')->insert($rows);
-        }
+    private function syncReviewerSteps(User $user, array $reviewerIds, string $chainType, ?array $scoring = null): void
+    {
+        app(ReviewerChainWriter::class)->sync($user, $reviewerIds, $chainType, $scoring);
     }
 
     private function jobFamilyNameFromDepartment(string $department): string

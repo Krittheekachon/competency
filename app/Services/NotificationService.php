@@ -25,6 +25,19 @@ use Throwable;
 
 class NotificationService
 {
+    public function notifyDirectorIdpActors(User $director, array $reviewerIds): void
+    {
+        foreach (User::whereIn('id', $reviewerIds)->where('is_active', true)->get() as $reviewer) {
+            $this->sendToUser($reviewer, new IdpSubmittedMail($director, 'IDP ของ ผอ.', route('director-idp.review')));
+        }
+    }
+    public function notifyDirectorParallelReview(User $director, array $reviewerIds): void
+    {
+        foreach (User::query()->whereIn('id', array_unique($reviewerIds))->where('is_active', true)->get() as $reviewer) {
+            $this->sendToUser($reviewer, new AssessmentSubmittedMail($director, 'ผลประเมินของ ผอ.', route('director-parallel.review')));
+        }
+    }
+
     public function __construct(
         private NotificationDigestService $digest,
         private ReviewerChainResolver $reviewerChainResolver,
@@ -243,6 +256,10 @@ class NotificationService
 
     public function notifyIdpReviewerForItem(User $employee, int $idpItemId, ?int $reviewStep = null): void
     {
+        if ($employee->hasRole('director')) {
+            $itemVersion = (int) DB::table('idp_items')->where('id', $idpItemId)->value('submission_version');
+            if (app(DirectorParallelIdpService::class)->attempt('plan', $idpItemId, $itemVersion)) return;
+        }
         $item = $this->idpItemNotificationContext($idpItemId);
         $step = $reviewStep ?? (int) ($item?->current_review_step ?? 0);
 
@@ -260,6 +277,10 @@ class NotificationService
 
     public function notifyIdpReviewerOfProgressSubmission(User $employee, int $idpItemId): void
     {
+        if ($employee->hasRole('director')) {
+            $completion = DB::table('idp_item_completion_submissions')->where('idp_item_id', $idpItemId)->first();
+            if ($completion && app(DirectorParallelIdpService::class)->attempt('completion', $completion->id, $completion->submission_version)) return;
+        }
         $item = DB::table('idp_items')
             ->leftJoin('competency_gaps', 'idp_items.competency_gap_id', '=', 'competency_gaps.id')
             ->leftJoin('competencies', 'competency_gaps.competency_id', '=', 'competencies.id')
@@ -443,6 +464,11 @@ class NotificationService
 
     private function sendToUser(?User $user, $mailable): void
     {
+        if (request()->attributes->get('director_audit_in_progress') && DB::transactionLevel() > 0) {
+            DB::afterCommit(fn () => $this->sendToUser($user, $mailable));
+
+            return;
+        }
         if (! $this->isNotificationEnabled()) {
             return;
         }

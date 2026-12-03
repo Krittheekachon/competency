@@ -11,11 +11,15 @@ const props = defineProps<{
   blocked?: boolean;
   blockReasons?: string[];
   readiness?: { key?: string; label?: string };
+  parallelEvidenceRequestedIds?: number[];
+  parallelSubmission?: { status: string; totalCount: number; submittedCount: number; remainingCount: number; reviewerCount: number } | null;
+  parallelEnabled?: boolean;
 }>();
 
 const page = usePage();
-const assessmentMethod = computed(() => String((page.props.activeAssessmentMethod as any)?.method || 'standard'));
-const usesFacultyMethod = computed(() => assessmentMethod.value === 'faculty');
+const roundAssessmentMethod = computed(() => String((page.props.activeAssessmentMethod as any)?.method || 'standard'));
+// Assessed per competency: MC keeps the university format inside a faculty round.
+const methodOf = (competency: any) => String(competency?.assessmentMethod || roundAssessmentMethod.value);
 const assessmentWindow = computed(() => props.assessmentWindow || {});
 const isSelfAssessmentClosed = computed(() => assessmentWindow.value.status === 'closed');
 const assignedCompetencies = computed(() => props.competencies || []);
@@ -50,6 +54,8 @@ const reviewerSteps = computed(() => {
   return Array.isArray(props.user?.supervisorChain) ? props.user.supervisorChain : [];
 });
 const hasAssessmentReviewer = computed(() => reviewerSteps.value.length > 0);
+const parallelReviewers = computed(() => reviewerSteps.value.filter((reviewer: any) => reviewer.parallel));
+const parallelDean = computed(() => reviewerSteps.value.find((reviewer: any) => !reviewer.parallel && Number(reviewer.step) === 3));
 const structureIssues = computed(() => blockReasons.value.filter((reason) => !/ผู้ประเมิน|หัวหน้า/.test(reason)));
 const hasCompleteStructure = computed(() => structureIssues.value.length === 0);
 const hasAssignedCompetencies = computed(() => assignedCompetencies.value.length > 0);
@@ -75,6 +81,8 @@ const allBlockReasons = computed(() => [
 ].filter(Boolean));
 const isAssessmentBlocked = computed(() => Boolean(props.blocked) || allBlockReasons.value.length > 0);
 const selectedCompetency = ref<any | null>(null);
+const assessmentMethod = computed(() => methodOf(selectedCompetency.value));
+const usesFacultyMethod = computed(() => assessmentMethod.value === 'faculty');
 const checkedIndicators = ref<Record<string, boolean>>({});
 const competencyNotes = ref<Record<string, string>>({});
 const isSaving = ref(false);
@@ -208,6 +216,7 @@ const submittedAssessmentCount = computed(() =>
 );
 const competencyStatusLabel = (item: any) => {
   const status = competencyStatus(item);
+  if (props.parallelEnabled && status === 'self_submitted') return 'ส่งตรวจแล้ว · ผู้ประเมินตรวจพร้อมกัน';
   if (isReviewInProgressStatus(status)) return reviewProgressLabel(status);
   if (isFinalApprovedStatus(status)) return 'อนุมัติครบทุกลำดับแล้ว';
   if (status === 'revision_required') return 'ถูกส่งกลับ · รอแก้ไขและส่งประเมินใหม่';
@@ -465,17 +474,31 @@ const facultyScore = computed(() => {
   if (selectedThree < Number(levelThree?.indicators?.length || 0)) return 3;
   return selectedFive >= 2 ? 5 : 4;
 });
+// Same rule as facultyScore / FacultyAssessmentScorer, shown to the person being assessed.
+const facultyCriteria = computed(() => {
+  const count = (value: number) => Number((selectedCompetency.value?.levels || []).find((item: any) => Number(item.lvl) === value)?.indicators?.length || 0);
+  const one = count(1);
+  const three = count(3);
+  return [
+    { level: 1, rule: 'เลือกพฤติกรรมระดับ 1 อย่างน้อย 1 ข้อ' },
+    { level: 2, rule: `เลือกพฤติกรรมระดับ 1 ครบทุกข้อ (${one} ข้อ)` },
+    { level: 3, rule: 'ผ่านระดับ 2 และเลือกพฤติกรรมระดับ 3 อย่างน้อย 1 ข้อ' },
+    { level: 4, rule: `เลือกพฤติกรรมระดับ 1 และระดับ 3 ครบทุกข้อ (${one + three} ข้อ)` },
+    { level: 5, rule: 'ผ่านระดับ 4 และเลือกพฤติกรรมระดับ 5 อย่างน้อย 2 ข้อ' },
+  ];
+});
 const currentScore = computed(() => usesFacultyMethod.value
   ? facultyScore.value.toFixed(2)
-  : (selectedIndicators.value * 0.25).toFixed(2));
+  : Math.min(5, selectedIndicators.value * 0.25).toFixed(2));
 const noteKey = computed(() => String(selectedCompetency.value?.id || ''));
 const selectedEvidences = computed(() => competencyEvidences.value[noteKey.value] || []);
-const requiresLevelEvidence = computed(() => usesFacultyMethod.value && facultyScore.value >= 5);
+const isParallelEvidenceRequested = computed(() => (props.parallelEvidenceRequestedIds || []).includes(Number(selectedCompetency.value?.id)));
+const requiresLevelEvidence = computed(() => (usesFacultyMethod.value && facultyScore.value >= 5) || isParallelEvidenceRequested.value);
 const isMissingLevelEvidence = computed(() => requiresLevelEvidence.value && selectedEvidences.value.length === 0);
 const isEvidenceRequested = computed(() => selectedCompetencyStatus.value === 'evidence_required');
 const canEditEvidence = computed(() => !isSelectedCompetencyLocked.value || isEvidenceRequested.value);
-const showEvidenceSection = computed(() => usesFacultyMethod.value
-  && (requiresLevelEvidence.value || isEvidenceRequested.value || selectedEvidences.value.length > 0));
+const showEvidenceSection = computed(() => isParallelEvidenceRequested.value || (usesFacultyMethod.value
+  && (requiresLevelEvidence.value || isEvidenceRequested.value || selectedEvidences.value.length > 0)));
 const evidenceRequestError = (error: any, fallback: string) => {
   const errors = error?.response?.data?.errors || {};
   const first = Object.values(errors).flat()[0];
@@ -521,6 +544,9 @@ const uploadEvidence = async () => {
   } finally {
     isUploadingEvidence.value = false;
   }
+};
+const uploadEvidenceFiles = () => {
+  if (evidenceFileInput.value?.files?.length) uploadEvidence();
 };
 const removeEvidence = async (evidence: any) => {
   if (!selectedCompetency.value || !canEditEvidence.value || isUploadingEvidence.value) return;
@@ -622,7 +648,6 @@ onBeforeUnmount(() => {
     <div class="page-head">
       <div>
         <h1>{{ fcSelectionRequired && !isFcSelectionApproved ? 'เริ่มกระบวนการประเมิน' : 'ประเมินตนเอง' }}</h1>
-        <p>ดำเนินการตามขั้นตอนให้ครบ ก่อนส่งผลให้หัวหน้าตรวจสอบ</p>
       </div>
       <span class="b" :class="!isBaseAssessmentReady || isAssessmentBlocked ? 'br' : 'bgr'">
         {{ !isBaseAssessmentReady || isAssessmentBlocked ? 'ยังไม่พร้อมประเมิน' : 'พร้อมประเมิน' }}
@@ -668,9 +693,17 @@ onBeforeUnmount(() => {
         <div>
           <h2>ลำดับการประเมินของคุณ</h2>
         </div>
-        <span>ทั้งหมด {{ reviewerSteps.length }} ลำดับ</span>
+        <span v-if="parallelReviewers.length">ผู้ประเมิน {{ parallelReviewers.length }} คนพร้อมกัน → คณบดี</span>
+        <span v-else>ทั้งหมด {{ reviewerSteps.length }} ลำดับ</span>
       </header>
-      <div class="review-route-track">
+      <div v-if="parallelReviewers.length" class="review-route-track">
+        <div class="review-route-person employee"><span>1</span><div><strong>{{ props.user?.t || '' }}{{ props.user?.n || props.user?.name || 'ผู้รับการประเมิน' }}</strong><small>ประเมินตนเองและส่งตรวจทีละหัวข้อ</small></div></div>
+        <span class="review-route-arrow" aria-hidden="true">→</span>
+        <div class="review-route-person"><span>2</span><div><strong>ผู้ประเมิน {{ parallelReviewers.length }} คนพร้อมกัน</strong><small v-for="reviewer in parallelReviewers" :key="reviewer.id">{{ reviewer.name }}</small></div></div>
+        <span class="review-route-arrow" aria-hidden="true">→</span>
+        <div class="review-route-person"><span>3</span><div><strong>{{ parallelDean?.name || 'คณบดี' }}</strong><small>อนุมัติแต่ละหัวข้อเมื่อผู้ประเมินส่งผลครบทุกคน</small></div></div>
+      </div>
+      <div v-else class="review-route-track">
         <div class="review-route-person employee">
           <span>คุณ</span>
           <div>
@@ -693,7 +726,8 @@ onBeforeUnmount(() => {
         </template>
       </div>
       <footer v-if="fcSelectionRequired && !isFcSelectionApproved">
-        หัวข้อ FC จะถูกส่งให้หัวหน้าอนุมัติก่อนเริ่มทำแบบประเมิน
+        <template v-if="parallelReviewers.length">หัวข้อ FC จะถูกส่งให้ {{ parallelReviewers[0].name }} อนุมัติก่อนเริ่มทำแบบประเมิน</template>
+        <template v-else>หัวข้อ FC จะถูกส่งให้หัวหน้าอนุมัติก่อนเริ่มทำแบบประเมิน</template>
       </footer>
       <div class="review-route-help">
         <span aria-hidden="true">!</span>
@@ -948,6 +982,19 @@ onBeforeUnmount(() => {
             </div>
           </section>
 
+          <section v-if="usesFacultyMethod && scoringLevels.length" class="faculty-criteria" aria-label="เงื่อนไขการได้ระดับ">
+            <div class="faculty-criteria-head">
+              <strong>เงื่อนไขการได้ระดับ</strong>
+              <span>ตอนนี้ได้ระดับ {{ facultyScore }}</span>
+            </div>
+            <ol class="faculty-criteria-list">
+              <li v-for="row in facultyCriteria" :key="row.level" :class="{ reached: facultyScore >= row.level, current: facultyScore === row.level }">
+                <span class="faculty-criteria-level">ระดับ {{ row.level }}</span>
+                <span>{{ row.rule }}</span>
+              </li>
+            </ol>
+          </section>
+
           <div v-if="!scoringLevels.length" class="empty-card compact">
             <div class="empty-title">ยังไม่มีรายละเอียดระดับ</div>
             <div class="empty-copy">เมื่อ Admin เพิ่มระดับและพฤติกรรม รายละเอียดจะแสดงที่นี่</div>
@@ -1015,8 +1062,9 @@ onBeforeUnmount(() => {
           <section v-if="showEvidenceSection" class="emp-evidence-section" :class="{ missing: isMissingLevelEvidence }">
             <div class="emp-evidence-head">
               <div>
-                <h3>หลักฐานประกอบระดับ 5</h3>
+                <h3>{{ isParallelEvidenceRequested ? 'หลักฐานที่ผู้ประเมินร้องขอ' : 'หลักฐานประกอบระดับ 5' }}</h3>
                 <p v-if="isEvidenceRequested">ผู้ประเมินปรับผลเป็นระดับ 5 กรุณาแนบหลักฐานแล้วกดส่งหลักฐาน ระหว่างนี้แก้ไขผลการติ๊กไม่ได้</p>
+                <p v-else-if="isParallelEvidenceRequested">กรุณาแนบหลักฐานแล้วส่งหัวข้อนี้ใหม่ ผู้ประเมินทุกคนจะตรวจหัวข้อนี้อีกครั้ง</p>
                 <p v-else>ผลประเมินระดับ 5 ต้องแนบหลักฐานอย่างน้อย 1 รายการก่อนส่งตรวจ</p>
               </div>
               <span class="emp-level-status" :class="{ idle: !selectedEvidences.length, done: selectedEvidences.length > 0 }">
@@ -1041,19 +1089,29 @@ onBeforeUnmount(() => {
             </ul>
 
             <div v-if="canEditEvidence" class="emp-evidence-form">
-              <input
-                ref="evidenceFileInput"
-                class="inp"
-                type="file"
-                multiple
-                accept=".jpg,.jpeg,.png,.webp,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt"
-              />
-              <input v-model="evidenceLinkUrl" class="inp" type="url" placeholder="หรือวางลิงก์หลักฐาน https://..." />
-              <input v-model="evidenceLinkDescription" class="inp" type="text" maxlength="255" placeholder="คำอธิบายลิงก์ (ถ้ามี)" />
-              <button class="btn btn-p btn-sm" type="button" :disabled="isUploadingEvidence" @click="uploadEvidence">
-                {{ isUploadingEvidence ? 'กำลังแนบ...' : 'แนบหลักฐาน' }}
-              </button>
-              <small class="emp-evidence-hint">รองรับรูปภาพ PDF เอกสาร Office และไฟล์ข้อความ ขนาดไม่เกิน 10 MB ต่อไฟล์</small>
+              <div class="emp-evidence-block">
+                <span class="emp-evidence-label">อัปโหลดไฟล์ <em>(แนบทันทีเมื่อเลือกไฟล์)</em></span>
+                <input
+                  ref="evidenceFileInput"
+                  class="inp"
+                  type="file"
+                  multiple
+                  accept=".jpg,.jpeg,.png,.webp,.pdf,.txt"
+                  :disabled="isUploadingEvidence"
+                  @change="uploadEvidenceFiles"
+                />
+                <small class="emp-evidence-hint"><span class="emp-required">*</span> รองรับไฟล์รูปภาพ PDF และไฟล์ข้อความ ขนาดไม่เกิน 10 MB ต่อไฟล์</small>
+              </div>
+              <div class="emp-evidence-block">
+                <span class="emp-evidence-label">หรือแนบลิงก์</span>
+                <div class="emp-evidence-link">
+                  <input v-model="evidenceLinkUrl" class="inp" type="url" placeholder="วางลิงก์ https://..." @keydown.enter.prevent="uploadEvidence" />
+                  <input v-model="evidenceLinkDescription" class="inp" type="text" maxlength="255" placeholder="คำอธิบาย (ถ้ามี)" @keydown.enter.prevent="uploadEvidence" />
+                  <button class="btn btn-p btn-sm" type="button" :disabled="isUploadingEvidence || !evidenceLinkUrl.trim()" @click="uploadEvidence">
+                    {{ isUploadingEvidence ? 'กำลังแนบ...' : '+ เพิ่มลิงก์' }}
+                  </button>
+                </div>
+              </div>
             </div>
             <p v-if="evidenceError" class="emp-evidence-error">{{ evidenceError }}</p>
           </section>
@@ -1100,7 +1158,8 @@ onBeforeUnmount(() => {
     <div v-if="showSubmitConfirm" class="confirm-backdrop" @click.self="cancelSubmitConfirm">
       <div class="confirm-modal">
         <div class="confirm-title">ยืนยันการส่งผลการประเมิน</div>
-        <p>หากกดบันทึกและส่งตรวจจะเป็นการยืนยันผลการประเมินและส่งต่อไปยังหัวหน้างาน ต้องการยืนยันหรือไม่</p>
+        <p v-if="parallelEnabled">ระบบจะส่งผลของหัวข้อนี้ให้ผู้ประเมินทุกคนทันที และคุณยังทำหัวข้ออื่นต่อได้ ต้องการยืนยันส่งหัวข้อนี้หรือไม่</p>
+        <p v-else>หากกดบันทึกและส่งตรวจจะเป็นการยืนยันผลการประเมินและส่งต่อไปยังหัวหน้างาน ต้องการยืนยันหรือไม่</p>
         <div class="confirm-actions">
           <button class="btn btn-s" type="button" @click="cancelSubmitConfirm">ยกเลิก</button>
           <button class="btn btn-t" type="button" :disabled="isSaving" @click="saveAndClose">ยืนยัน</button>
@@ -1122,12 +1181,17 @@ onBeforeUnmount(() => {
 .emp-evidence-list li { display: flex; align-items: center; gap: 10px; min-width: 0; border: 1px solid #e5e7eb; border-radius: 8px; background: #fff; padding: 8px 10px; }
 .emp-evidence-list a { flex: 1 1 auto; min-width: 0; overflow: hidden; color: var(--blue); font-size: 13px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
 .emp-evidence-list small { color: var(--text3); font-size: 11px; }
-.emp-evidence-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
-.emp-evidence-form .btn { justify-self: start; }
+.emp-evidence-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.emp-required { color: #d92d20; font-weight: 800; }
+.emp-evidence-block { display: grid; gap: 6px; }
+.emp-evidence-label { color: var(--text2); font-size: 13px; font-weight: 700; }
+.emp-evidence-label em { color: var(--text3); font-size: 12px; font-style: normal; font-weight: 500; }
+.emp-evidence-link { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.2fr) auto; gap: 8px; }
 .emp-evidence-hint { grid-column: 1 / -1; color: var(--text3); font-size: 11px; }
 .emp-evidence-error { margin: 0; color: #b42318; font-size: 12px; font-weight: 800; }
 @media (max-width: 900px) {
   .emp-evidence-form { grid-template-columns: minmax(0, 1fr); }
+  .emp-evidence-link { grid-template-columns: minmax(0, 1fr); }
 }
 .assessment-page-content { display: grid; gap: 20px; }
 .assessment-page-content.is-round-closed {
@@ -1749,6 +1813,50 @@ onBeforeUnmount(() => {
 }
 .emp-level-head h3 { margin: 0; color: var(--text); font-size: 14px; font-weight: 900; }
 .emp-level-head p { margin: 5px 0 0; color: var(--text3); font-size: 12px; }
+.faculty-criteria {
+  margin-bottom: 14px;
+  border: 1px solid #dbe5f1;
+  border-radius: 12px;
+  background: #fff;
+  padding: 12px 14px;
+}
+.faculty-criteria-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+.faculty-criteria-head span {
+  border-radius: 999px;
+  background: #ecfdf5;
+  color: #047857;
+  padding: 3px 10px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.faculty-criteria-list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.faculty-criteria-list li {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+  border-radius: 8px;
+  padding: 5px 8px;
+  color: var(--text2, #475569);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.faculty-criteria-list li.reached { color: #065f46; }
+.faculty-criteria-list li.current { background: #ecfdf5; font-weight: 700; }
+.faculty-criteria-level { font-weight: 700; white-space: nowrap; }
 .emp-level-status {
   border-radius: 999px;
   background: #dbeafe;
