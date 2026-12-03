@@ -1797,7 +1797,7 @@ const logout = () => router.post(route('logout'));
                                         <span class="assessment-avatar" aria-hidden="true">{{ personIndex + 1 }}</span>
                                         <span class="approval-person-body">
                                             <strong>{{ `${person.t || ''}${person.n}` }}</strong>
-                                            <small>{{ person.p || '-' }} · {{ approvalOrganizationFor(person) }}</small>
+                                            <small>{{ person.p || '-' }} · {{ approvalOrganizationFor(person) }}<template v-if="person.roundName"> · รอบ {{ person.roundName }}</template></small>
                                             <span class="approval-person-meta">
                                                 <span class="b" :class="person.statusMeta.cls">{{ person.statusMeta.label }}</span>
                                                 <em v-if="person.hasSubmittedAssessment">ส่งเมื่อ {{ person.submittedAt }}</em>

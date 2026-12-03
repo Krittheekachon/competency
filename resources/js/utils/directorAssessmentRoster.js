@@ -4,15 +4,17 @@ export function directorAssessmentRoster(batches = []) {
     const assignedTopics = new Map();
     for (const batch of batches) {
         if (!['reviewer', 'dean'].includes(batch.actorRole)) continue;
-        const key = `director-${batch.userId}-${batch.roundId}`;
+        const key = `director-${batch.userId}`;
         if (!people.has(key)) people.set(key, {
-            sso: key, db_id: batch.userId, t: '', n: batch.name,
+            sso: key, db_id: batch.userId, t: '', n: batch.name, roundName: batch.roundName || '',
             p: batch.directorPosition || 'ผู้อำนวยการ', approvalOrg: batch.directorOrganization || '-',
             results: [], hasSubmittedAssessment: true, hasReviewableCompetencies: true,
             submittedAt: batch.submittedAt || '-', approvalTotalSteps: 2,
             assessmentAssignment: { isPending: false, isApproved: false },
         });
         const person = people.get(key);
+        if (batch.roundName && person.roundName && person.roundName !== batch.roundName) person.roundName = 'หลายรอบ';
+        else if (batch.roundName && !person.roundName) person.roundName = batch.roundName;
         if (!assignedTopics.has(key)) assignedTopics.set(key, batch.allTopics || []);
         const actionable = batch.actorRole === 'reviewer' ? batch.canReview === true : batch.canFinalize === true;
         const approved = batch.status === 'approved';
