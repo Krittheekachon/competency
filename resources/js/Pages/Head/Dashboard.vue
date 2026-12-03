@@ -40,6 +40,7 @@ const page = usePage();
 const activeCycleName = computed(() => page.props.activeCycleName || 'รอบประเมินปัจจุบัน');
 const reviewRounds = computed(() => page.props.reviewRounds || []);
 const reviewRoundId = computed(() => page.props.reviewRoundId ?? null);
+const selectedReviewRound = computed(() => reviewRoundId.value ?? reviewRounds.value[0]?.id ?? '');
 const changeReviewRound = (event) => {
     router.get(route('dashboard'), { page: 'dh-assess', round: event.target.value }, { preserveState: true, preserveScroll: true, replace: true });
 };const roundUsesFacultyMethod = computed(() => page.props.activeAssessmentMethod?.method === 'faculty');
@@ -1632,9 +1633,9 @@ const logout = () => router.post(route('logout'));
                             <div class="assessment-hub-copy">
                                 <h1>อนุมัติการประเมิน</h1>
                             </div>
-                            <div class="review-round-filter">
+                            <div v-if="reviewRounds.length" class="review-round-filter">
                                 <label for="review-round">รอบประเมิน</label>
-                                <select id="review-round" :value="reviewRoundId ?? ''" @change="changeReviewRound">
+                                <select id="review-round" :value="selectedReviewRound" @change="changeReviewRound">
                                     <option v-for="round in reviewRounds" :key="round.id" :value="round.id">{{ round.name }}{{ round.isActive ? '' : ' · ปิดแล้ว' }}</option>
                                 </select>
                             </div>
@@ -1652,9 +1653,9 @@ const logout = () => router.post(route('logout'));
                         <div class="assessment-hub-copy">
                             <h1>อนุมัติการประเมิน</h1>
                         </div>
-                        <div class="review-round-filter">
+                        <div v-if="reviewRounds.length" class="review-round-filter">
                             <label for="review-round-results">รอบประเมิน</label>
-                            <select id="review-round-results" :value="reviewRoundId ?? ''" @change="changeReviewRound">
+                            <select id="review-round-results" :value="selectedReviewRound" @change="changeReviewRound">
                                 <option v-for="round in reviewRounds" :key="round.id" :value="round.id">{{ round.name }}{{ round.isActive ? '' : ' · ปิดแล้ว' }}</option>
                             </select>
                         </div>
@@ -5136,9 +5137,10 @@ const logout = () => router.post(route('logout'));
         overflow-x: auto;
     }
 }
-.review-round-filter { display: flex; align-items: center; gap: 8px; }
-.review-round-filter label { color: var(--text3); font-size: 11px; font-weight: 600; white-space: nowrap; }
-.review-round-filter select { min-height: 36px; min-width: 190px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: #fff; color: var(--text); font-size: 13px; }
+.assessment-hub-header { flex-wrap: wrap; row-gap: 8px; }
+.review-round-filter { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+.review-round-filter label { color: var(--text3); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.review-round-filter select { height: 34px; min-height: 34px; min-width: 180px; max-width: 260px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: #fff; color: var(--text); font-size: 13px; line-height: 1.2; }
 .review-round-filter select:focus-visible { outline: 2px solid var(--color-focus, #1d4ed8); outline-offset: 2px; }
 @media (max-width: 640px) {
     .assessment-hub-header { flex-wrap: wrap; }
