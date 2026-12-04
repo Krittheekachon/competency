@@ -134,7 +134,7 @@ class AssessmentExportController extends Controller
         if (count($rows) >= 3) {
             $chartRows = array_slice($rows, 0, 10);
             $chartPath = app(\App\Services\Export\RadarChartService::class)->render(
-                array_map(fn (array $row): string => preg_replace('/^ENG-/', '', $row['code']), $chartRows),
+                array_map(fn (array $row): string => $row['type'].' '.$row['name'], $chartRows),
                 array_map(fn (array $row) => $row['actual'], $chartRows),
                 array_map(fn (array $row) => $row['expected'], $chartRows),
                 array_map(fn (array $row): string => $row['type'], $chartRows)
