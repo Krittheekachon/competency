@@ -202,7 +202,7 @@ class RadarChartService
     public function renderPercent(array $labels, array $percents, array $types = []): string
     {
         $width = 660;
-        $height = 560;
+        $height = 520;
         $cx = 330;
         $cy = 258;
         $radius = 180;
@@ -287,17 +287,27 @@ class RadarChartService
             }
         }
 
-        // Scale ruler inside the image: 0 / 25 / 50 / 75 / 100 %.
-        $scaleY = $height - 24;
-        $scaleLeft = 60;
-        $scaleRight = $width - 60;
-        imageline($image, $scaleLeft, $scaleY, $scaleRight, $scaleY, $grid);
+        // Scale labels on the right-hand axis: 0 / 25 / 50 / 75 / 100 %.
+        $axisIndex = 0;
+        $bestCos = -2.0;
+        for ($i = 0; $i < $count; $i++) {
+            $cosine = cos(deg2rad(-90 + $i * $step));
+            if ($cosine > $bestCos) {
+                $bestCos = $cosine;
+                $axisIndex = $i;
+            }
+        }
+
+        $white = imagecolorallocate($image, 255, 255, 255);
         foreach ([0, 25, 50, 75, 100] as $tickPercent) {
-            $tickX = $scaleLeft + ($scaleRight - $scaleLeft) * $tickPercent / 100;
-            imageline($image, (int) $tickX, $scaleY - 4, (int) $tickX, $scaleY + 4, $grid);
+            $tick = $this->polar($axisIndex, $step, $tickPercent / 100, $cx, $cy, $radius);
             $tickLabel = $tickPercent.'%';
             $box = imagettfbbox(9, 0, $font, $tickLabel);
-            imagettftext($image, 9, 0, (int) round($tickX - abs($box[2] - $box[0]) / 2), $scaleY - 8, $dark, $font, $tickLabel);
+            $tickWidth = abs($box[2] - $box[0]);
+            $tickX = (int) round($tick[0] + 9);
+            $tickY = (int) round($tick[1] + 3);
+            imagefilledrectangle($image, $tickX - 2, $tickY - 10, $tickX + $tickWidth + 2, $tickY + 3, $white);
+            imagettftext($image, 9, 0, $tickX, $tickY, $dark, $font, $tickLabel);
         }
 
         return $this->save($image);
