@@ -4,23 +4,24 @@ namespace App\Services\Export;
 
 /**
  * Server-side twin of CompetencySpiderChart.vue for PDF output.
- * Axes are numbered (1..n) and coloured by competency type; the numbered table
- * under the chart lists the full competency names, so Thai words never break
- * mid-word inside the image.
+ * Each axis shows the competency type above its (Thai) name, matching the
+ * results page; names wrap on spaces/parentheses so words are never cut mid-word.
  */
 class RadarChartService
 {
-    private const WIDTH = 720;
+    private const WIDTH = 820;
 
-    private const HEIGHT = 560;
+    private const HEIGHT = 600;
 
-    private const CX = 360;
+    private const CX = 410;
 
-    private const CY = 268;
+    private const CY = 292;
 
-    private const RADIUS = 185;
+    private const RADIUS = 150;
 
-    /** @param array<int, string> $labels axis captions (numbers) */
+    private const NAME_MAX_WIDTH = 230;
+
+    /** @param array<int, string> $labels "CC ชื่อสมรรถนะ" */
     /** @param array<int, string> $types competency type per axis (CC/FC/MC) */
     public function render(array $labels, array $actual, array $expected = [], array $types = []): string
     {
@@ -63,17 +64,44 @@ class RadarChartService
 
         for ($i = 0; $i < $count; $i++) {
             $angle = deg2rad(-90 + $i * $step);
-            $anchorX = self::CX + (self::RADIUS + 26) * cos($angle);
-            $anchorY = self::CY + (self::RADIUS + 26) * sin($angle);
+            $cos = cos($angle);
+            $anchorX = self::CX + (self::RADIUS + 34) * $cos;
+            $anchorY = self::CY + (self::RADIUS + 34) * sin($angle);
 
-            $label = trim((string) ($labels[$i] ?? (string) ($i + 1)));
-            $color = $typeColors[strtoupper((string) ($types[$i] ?? 'CC'))] ?? $dark;
+            $label = trim((string) ($labels[$i] ?? ''));
+            $parts = preg_split('/\s+/u', $label, 2);
+            $type = strtoupper($parts[0] ?? '');
+            $name = trim($parts[1] ?? '');
+            $color = $typeColors[$type] ?? $dark;
 
-            $box = imagettfbbox(16, 0, $bold, $label);
-            $width = abs($box[2] - $box[0]);
-            $x = max(8, min(self::WIDTH - $width - 8, $anchorX - $width / 2));
-            $y = max(20, min(self::HEIGHT - 8, $anchorY + 6));
-            imagettftext($image, 16, 0, (int) round($x), (int) round($y), $color, $bold, $label);
+            $lines = [];
+            if ($type !== '') {
+                $lines[] = [$type, 13, $color, 0];
+            }
+            foreach ($this->wrap($name, 14, $font, self::NAME_MAX_WIDTH) as $nameLine) {
+                $lines[] = [$nameLine, 14, $dark, 0];
+            }
+
+            $lineHeight = 20;
+            $blockHeight = max(0, count($lines) - 1) * $lineHeight;
+            $top = sin($angle) < -0.35 ? $anchorY - $blockHeight - 12 : $anchorY - 4;
+
+            foreach ($lines as $index => [$textLine, $size, $lineColor, $_]) {
+                $box = imagettfbbox($size, 0, $font, $textLine);
+                $width = abs($box[2] - $box[0]);
+
+                if ($cos > 0.35) {
+                    $x = $anchorX;
+                } elseif ($cos < -0.35) {
+                    $x = $anchorX - $width;
+                } else {
+                    $x = $anchorX - $width / 2;
+                }
+
+                $x = max(8, min(self::WIDTH - $width - 8, $x));
+                $y = max(18, min(self::HEIGHT - 6, $top + $index * $lineHeight));
+                imagettftext($image, $size, 0, (int) round($x), (int) round($y), $lineColor, $font, $textLine);
+            }
         }
 
         $path = storage_path('app/exports');
@@ -86,6 +114,62 @@ class RadarChartService
         imagedestroy($image);
 
         return $file;
+    }
+
+    /** Wrap on spaces and before "(", so Thai words stay whole. @return array<int, string> */
+    private function wrap(string $text, int $size, string $font, int $maxWidth): array
+    {
+        if ($text === '') {
+            return [];
+        }
+
+        $text = preg_replace('/\s*\(/u', ' (', $text) ?? $text;
+        $tokens = preg_split('/\s+/u', trim($text), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $lines = [];
+        $current = '';
+
+        foreach ($tokens as $token) {
+            $candidate = $current === '' ? $token : $current.' '.$token;
+            $box = imagettfbbox($size, 0, $font, $candidate);
+
+            if ($current !== '' && abs($box[2] - $box[0]) > $maxWidth) {
+                $lines[] = $current;
+                $current = $token;
+                continue;
+            }
+
+            $current = $candidate;
+        }
+
+        if ($current !== '') {
+            $lines[] = $current;
+        }
+
+        // A single token wider than the limit is split by characters as a last resort.
+        $result = [];
+        foreach ($lines as $line) {
+            if (mb_strlen($line) <= 32) {
+                $result[] = $line;
+                continue;
+            }
+
+            $chunk = '';
+            foreach (preg_split('//u', $line, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $char) {
+                $candidate = $chunk.$char;
+                $box = imagettfbbox($size, 0, $font, $candidate);
+                if ($chunk !== '' && abs($box[2] - $box[0]) > $maxWidth) {
+                    $result[] = $chunk;
+                    $chunk = $char;
+                } else {
+                    $chunk = $candidate;
+                }
+            }
+            if ($chunk !== '') {
+                $result[] = $chunk;
+            }
+        }
+
+        return array_slice($result, 0, 3);
     }
 
     /** @return array{0:float,1:float} */
