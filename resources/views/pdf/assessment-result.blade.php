@@ -85,13 +85,6 @@
         </tbody>
     </table>
 
-    <div class="summary">
-        จำนวนสมรรถนะที่ประเมิน: {{ count($rows) }} รายการ
-        @if ($average !== null)
-            · คะแนนเฉลี่ย: {{ number_format($average, 2) }}
-        @endif
-    </div>
-
     <div class="footer">
         ส่งออกเมื่อ {{ $exportedAt->format('d/m/Y H:i') }} น. โดยระบบ Competency & IDP คณะวิศวกรรมศาสตร์
     </div>
