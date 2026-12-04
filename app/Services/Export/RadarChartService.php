@@ -198,6 +198,169 @@ class RadarChartService
         ];
     }
 
+    /** Radar of "% of people meeting the expected level" (0-100). */
+    public function renderPercent(array $labels, array $percents, array $types = []): string
+    {
+        $width = 660;
+        $height = 520;
+        $cx = 330;
+        $cy = 266;
+        $radius = 180;
+        $image = imagecreatetruecolor($width, $height);
+        imagealphablending($image, true);
+        imagefill($image, 0, 0, imagecolorallocate($image, 255, 255, 255));
+
+        $grid = imagecolorallocate($image, 110, 118, 130);
+        $dark = imagecolorallocate($image, 55, 65, 81);
+        $fill = imagecolorallocatealpha($image, 15, 118, 110, 100);
+        $line = imagecolorallocate($image, 15, 118, 110);
+        $typeColors = [
+            'CC' => imagecolorallocate($image, 15, 118, 110),
+            'FC' => imagecolorallocate($image, 194, 65, 12),
+            'MC' => imagecolorallocate($image, 109, 40, 217),
+        ];
+
+        $font = base_path('resources/fonts/Sarabun-Regular.ttf');
+        $count = max(count($labels), 3);
+        $step = 360 / $count;
+
+        for ($level = 1; $level <= 5; $level++) {
+            $ring = [];
+            for ($i = 0; $i < $count; $i++) {
+                $ring[] = $this->polar($i, $step, $level / 5, $cx, $cy, $radius);
+            }
+            $this->outline($image, $ring, $grid, $level === 5 ? 2 : 1);
+        }
+
+        for ($i = 0; $i < $count; $i++) {
+            $outer = $this->polar($i, $step, 1, $cx, $cy, $radius);
+            imageline($image, $cx, $cy, (int) $outer[0], (int) $outer[1], $grid);
+        }
+
+        $coords = [];
+        foreach ($percents as $index => $percent) {
+            $coords[] = $this->polar($index, $step, max(0, min(100, (float) $percent)) / 100, $cx, $cy, $radius);
+        }
+
+        if ($coords !== []) {
+            $flat = array_merge(...$coords);
+            imagefilledpolygon($image, array_map('intval', $flat), $count, $fill);
+            $this->outline($image, $coords, $line, 2);
+        }
+
+        for ($i = 0; $i < $count; $i++) {
+            $angle = deg2rad(-90 + $i * $step);
+            $anchorX = $cx + ($radius + 38) * cos($angle);
+            $anchorY = $cy + ($radius + 38) * sin($angle);
+
+            $label = trim((string) ($labels[$i] ?? ''));
+            $parts = preg_split('/\s+/u', $label, 3);
+            $number = '';
+            if (isset($parts[0]) && ctype_digit($parts[0])) {
+                $number = $parts[0];
+                $type = strtoupper($parts[1] ?? '');
+                $name = trim($parts[2] ?? '');
+            } else {
+                $type = strtoupper($parts[0] ?? '');
+                $name = trim($parts[1] ?? '');
+            }
+            $color = $typeColors[$type] ?? $dark;
+            $heading = trim($number.' '.$type);
+
+            $lines = [[$heading, 11, $color]];
+            foreach ($this->wrap($name, 10, $font, 160) as $nameLine) {
+                $lines[] = [$nameLine, 10, $dark];
+            }
+
+            $lineHeight = 15;
+            $blockHeight = max(0, count($lines) - 1) * $lineHeight;
+            $top = sin($angle) < -0.35 ? $anchorY - $blockHeight - 18 : $anchorY - 4;
+
+            foreach ($lines as $index => [$textLine, $size, $lineColor]) {
+                $box = imagettfbbox($size, 0, $font, $textLine);
+                $textWidth = abs($box[2] - $box[0]);
+                $cos = cos($angle);
+                $x = $cos > 0.35 ? $anchorX : ($cos < -0.35 ? $anchorX - $textWidth : $anchorX - $textWidth / 2);
+                $x = max(4, min($width - $textWidth - 4, $x));
+                $y = max(14, min($height - 6, $top + $index * $lineHeight));
+                imagettftext($image, $size, 0, (int) round($x), (int) round($y), $lineColor, $font, $textLine);
+            }
+        }
+
+        return $this->save($image);
+    }
+
+    /** Horizontal bars, used when the competency set differs or the axis count is out of 3-8. */
+    public function renderBars(array $labels, array $percents, array $types = []): string
+    {
+        $count = max(count($labels), 1);
+        $width = 780;
+        $rowHeight = 42;
+        $height = 46 + $count * $rowHeight;
+        $image = imagecreatetruecolor($width, $height);
+        imagefill($image, 0, 0, imagecolorallocate($image, 255, 255, 255));
+
+        $dark = imagecolorallocate($image, 55, 65, 81);
+        $bar = imagecolorallocate($image, 75, 85, 99);
+        $axis = imagecolorallocate($image, 156, 163, 175);
+        $typeColors = [
+            'CC' => imagecolorallocate($image, 15, 118, 110),
+            'FC' => imagecolorallocate($image, 194, 65, 12),
+            'MC' => imagecolorallocate($image, 109, 40, 217),
+        ];
+
+        $font = base_path('resources/fonts/Sarabun-Regular.ttf');
+        $bold = base_path('resources/fonts/Sarabun-Bold.ttf');
+        $barLeft = 320;
+        $barMax = 640;
+
+        imageline($image, $barLeft, 26, $barLeft, $height - 16, $axis);
+
+        foreach ($labels as $index => $label) {
+            $y = 40 + $index * $rowHeight;
+            $percent = max(0, min(100, (float) ($percents[$index] ?? 0)));
+            $type = strtoupper((string) ($types[$index] ?? 'CC'));
+            $text = $this->shorten((string) $label, 30);
+
+            imagettftext($image, 11, 0, 8, $y + 4, $typeColors[$type] ?? $dark, $font, $text);
+
+            $barWidth = (int) round(($barMax - $barLeft) * $percent / 100);
+            imagefilledrectangle($image, $barLeft, $y - 10, $barLeft + $barWidth, $y + 6, $bar);
+            imagerectangle($image, $barLeft, $y - 10, $barMax, $y + 6, $axis);
+            imagettftext($image, 11, 0, $barMax + 8, $y + 4, $dark, $bold, number_format($percent, 0).'%');
+        }
+
+        return $this->save($image);
+    }
+
+    /** @return array{0:float,1:float} */
+    private function polar(int $index, float $step, float $ratio, int $cx, int $cy, int $radius): array
+    {
+        $angle = deg2rad(-90 + $index * $step);
+
+        return [
+            $cx + $radius * $ratio * cos($angle),
+            $cy + $radius * $ratio * sin($angle),
+        ];
+    }
+
+    private function shorten(string $label, int $max): string
+    {
+        return mb_strlen($label) > $max ? mb_substr($label, 0, $max - 1).'…' : $label;
+    }
+
+    private function save($image): string
+    {
+        $path = storage_path('app/exports');
+        if (! is_dir($path)) {
+            mkdir($path, 0775, true);
+        }
+        $file = $path.'/unit-'.uniqid('', true).'.png';
+        imagepng($image, $file);
+        imagedestroy($image);
+
+        return $file;
+    }
     private function series($image, array $values, int $line, ?int $fill, int $thickness, float $step, int $count, bool $dashed, bool $points): void
     {
         $coords = [];

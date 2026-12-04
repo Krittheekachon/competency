@@ -207,6 +207,11 @@ const loadExportPeople = async () => {
 };
 const exportParams = () => {
     const params = { round: exportRoundId.value, scope: exportScope.value, mode: exportMode.value };
+    if (exportMode.value === 'summary') {
+        params.label = exportScope.value === 'all'
+            ? 'ทั้งคณะ'
+            : (exportScope.value === 'user' ? 'บุคลากรที่เลือก' : exportSelection.value.join(', '));
+    }
     if (exportScope.value !== 'all') params.ids = exportSelection.value;
     return params;
 };

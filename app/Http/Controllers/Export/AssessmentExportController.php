@@ -77,7 +77,7 @@ class AssessmentExportController extends Controller
         abort_if($people === [], 404);
 
         if ($mode === 'summary') {
-            return $this->summaryPdf($round, $people, $this->export->scores((int) $round->id));
+            return $this->summaryPdf($round, $people, $this->export->scores((int) $round->id), $scope, $ids, (string) $request->query('label', ''));
         }
         if (count($people) === 1) {
             $person = $people[0];
@@ -188,63 +188,156 @@ class AssessmentExportController extends Controller
     }
 
     /** One merged report for every selected person. */
-    private function summaryPdf(object $round, array $people, array $scores)
+    private function summaryPdf(object $round, array $people, array $scores, string $scope, array $ids, string $label = '')
     {
-        $typeById = [];
+        $competencies = [];
         foreach ($this->export->competencies((int) $round->id) as $competency) {
             $type = in_array($competency['type'], ['FC1', 'FC2'], true) ? 'FC' : $competency['type'];
-            $typeById[$competency['id']] = in_array($type, ['CC', 'FC', 'MC'], true) ? $type : 'CC';
-        }
-
-        $rows = [];
-        foreach ($people as $person) {
-            $user = $person['user'];
-            $userScores = $scores[(int) $user->id] ?? [];
-            if ($userScores === []) {
-                continue;
-            }
-
-            $expected = $this->export->expected($user, array_keys($userScores), (int) $round->id);
-            $byType = ['CC' => [], 'FC' => [], 'MC' => []];
-            $below = 0;
-            $counted = 0;
-
-            foreach ($userScores as $competencyId => $value) {
-                $byType[$typeById[$competencyId] ?? 'CC'][] = (float) $value;
-                $expectedLevel = $expected[$competencyId] ?? null;
-                if ($expectedLevel !== null) {
-                    $counted++;
-                    if ((float) $value < (float) $expectedLevel) {
-                        $below++;
-                    }
-                }
-            }
-
-            $all = array_merge($byType['CC'], $byType['FC'], $byType['MC']);
-            $rows[] = [
-                'name' => trim(($user->title ?: '').$user->name),
-                'position' => $user->position,
-                'organization' => implode(' > ', array_filter($person['organization'])),
-                'count' => count($all),
-                'cc' => $this->average($byType['CC']),
-                'fc' => $this->average($byType['FC']),
-                'mc' => $this->average($byType['MC']),
-                'average' => $this->average($all),
-                'below' => $below,
-                'counted' => $counted,
+            $competencies[$competency['id']] = [
+                'id' => $competency['id'],
+                'code' => $competency['code'],
+                'name' => $competency['name'],
+                'type' => in_array($type, ['CC', 'FC', 'MC'], true) ? $type : 'CC',
+                'den' => 0,
+                'met' => 0,
+                'miss1' => 0,
+                'miss2' => 0,
+                'gap' => 0.0,
             ];
         }
 
-        $averages = array_values(array_filter(array_column($rows, 'average'), fn ($value) => $value !== null));
+        $assessedPeople = 0;
+        $competencySets = [];
+
+        foreach ($people as $person) {
+            $user = $person['user'];
+            $userScores = $scores[(int) $user->id] ?? [];
+            $scored = array_filter($userScores, fn ($value): bool => (float) $value > 0);
+            if ($scored === []) {
+                continue;
+            }
+
+            $assessedPeople++;
+            $expected = $this->export->expected($user, array_keys($scored), (int) $round->id);
+            $set = array_map('intval', array_keys($scored));
+            sort($set);
+            $competencySets[] = implode(',', $set);
+
+            foreach ($scored as $competencyId => $value) {
+                if (! isset($competencies[$competencyId])) {
+                    continue;
+                }
+                $expectedLevel = $expected[$competencyId] ?? null;
+                if ($expectedLevel === null) {
+                    continue;
+                }
+
+                $gap = (float) $expectedLevel - (float) $value;
+                $competencies[$competencyId]['den']++;
+                if ($gap <= 0) {
+                    $competencies[$competencyId]['met']++;
+                } elseif ($gap <= 1) {
+                    $competencies[$competencyId]['miss1']++;
+                } else {
+                    $competencies[$competencyId]['miss2']++;
+                }
+                if ($gap > 0) {
+                    $competencies[$competencyId]['gap'] += $gap;
+                }
+            }
+        }
+
+        $rows = [];
+        foreach ($competencies as $competency) {
+            if ($competency['den'] === 0) {
+                continue;
+            }
+            $percent = $competency['met'] / $competency['den'] * 100;
+            $rows[] = $competency + ['percent' => $percent];
+        }
+
+        usort($rows, fn (array $a, array $b): int => $a['percent'] <=> $b['percent'] ?: $b['gap'] <=> $a['gap']);
+
+        $limit = count($rows) >= 6 ? 3 : max(1, intdiv(count($rows), 2));
+        $best = $this->boundarySlice(array_reverse($rows), $limit, true);
+        $bestIds = array_column($best, 'id');
+        $worstCandidates = array_values(array_filter(
+            $rows,
+            fn (array $row): bool => ! in_array($row['id'], $bestIds, true)
+        ));
+        $worst = $this->boundarySlice($worstCandidates, min($limit, count($worstCandidates)), false);
+
+        $allEqual = $rows !== [] && abs($rows[0]['percent'] - $rows[count($rows) - 1]['percent']) < 0.0001;
+        if ($allEqual) {
+            $best = [];
+            $worst = [];
+        }
+        $bestOverflow = max(0, count($best) - 6);
+        $worstOverflow = max(0, count($worst) - 6);
+        $best = array_slice($best, 0, 6);
+        $worst = array_slice($worst, 0, 6);
+        $labels = [];
+        $percents = [];
+        $types = [];
+        foreach ($rows as $index => $row) {
+            $labels[] = ($index + 1).' '.$row['type'].' '.$row['name'];
+            $percents[] = $row['percent'];
+            $types[] = $row['type'];
+        }
+
+        $chartType = 'bars';
+        $chartPath = null;
+
+        if ($rows !== []) {
+            $chartService = app(\App\Services\Export\RadarChartService::class);
+            $uniqueSets = array_unique($competencySets);
+            $chartType = count($rows) >= 3 && count($rows) <= 8 && count($uniqueSets) === 1 ? 'radar' : 'bars';
+            $chartPath = $chartType === 'radar'
+                ? $chartService->renderPercent($labels, $percents, $types)
+                : $chartService->renderBars($labels, $percents, $types);
+        }
+
+        $unitLabel = trim($label) !== ''
+            ? trim($label)
+            : match ($scope) {
+                'all' => 'ทั้งคณะ',
+                'user' => 'บุคลากรที่เลือก',
+                default => implode(', ', array_map('strval', $ids)),
+            };
 
         return $this->makePdf('pdf.assessment-summary', [
             'round' => $round,
+            'unitLabel' => $unitLabel,
+            'scope' => $scope,
             'rows' => $rows,
-            'overallAverage' => $this->average($averages),
-            'totalBelow' => array_sum(array_column($rows, 'below')),
-            'totalCounted' => array_sum(array_column($rows, 'counted')),
+            'assessedPeople' => $assessedPeople,
+            'totalPeople' => count($people),
+            'best' => $best,
+            'worst' => $worst,
+            'bestOverflow' => $bestOverflow,
+            'worstOverflow' => $worstOverflow,
+            'allEqual' => $allEqual,
+            'chartPath' => $chartPath,
+            'chartType' => $chartType,
             'exportedAt' => now(),
-        ])->download($this->export->filename('ผลการประเมินสรุปรวม', $round, 'pdf'));
+        ])->download($this->export->filename('ผลการประเมินสรุปรวม_'.$unitLabel, $round, 'pdf'));
+    }
+
+    /** Rows at the top/bottom of the list, including every tie at the cut-off. */
+    private function boundarySlice(array $rows, int $limit, bool $fromEnd): array
+    {
+        if ($rows === [] || $limit <= 0) {
+            return [];
+        }
+
+        $slice = array_slice($rows, 0, $limit);
+        $boundary = $slice[count($slice) - 1]['percent'];
+        $extra = array_filter(
+            array_slice($rows, $limit),
+            fn (array $row): bool => abs($row['percent'] - $boundary) < 0.0001
+        );
+
+        return array_merge($slice, array_values($extra));
     }
 
     private function average(array $values): ?float
