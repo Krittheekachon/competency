@@ -61,14 +61,24 @@ class RadarChartService
         $bold = base_path('resources/fonts/Sarabun-Bold.ttf');
 
         for ($i = 0; $i < $count; $i++) {
-            $anchor = $this->point($i, $step, 1, 30);
-            $label = $this->shorten((string) ($labels[$i] ?? ''));
-            $color = $typeColors[strtoupper((string) ($types[$i] ?? 'CC'))] ?? $dark;
-            $box = imagettfbbox(10, 0, $bold, $label);
-            $width = abs($box[2] - $box[0]);
-            $x = max(6, min(self::WIDTH - $width - 6, $anchor[0] - $width / 2));
-            $y = max(16, min(self::HEIGHT - 8, $anchor[1] + 4));
-            imagettftext($image, 10, 0, (int) round($x), (int) round($y), $color, $bold, $label);
+            $anchor = $this->point($i, $step, 1, 34);
+            $label = trim((string) ($labels[$i] ?? ''));
+            $parts = explode(' ', $label, 2);
+            $type = strtoupper($parts[0] ?? '');
+            $name = $this->shorten($parts[1] ?? '');
+            $color = $typeColors[$type] ?? $dark;
+
+            foreach ([[$type, 9, $color, 0], [$name, 10, $dark, 14]] as [$textLine, $size, $lineColor, $offset]) {
+                if ($textLine === '') {
+                    continue;
+                }
+
+                $box = imagettfbbox($size, 0, $bold, $textLine);
+                $width = abs($box[2] - $box[0]);
+                $x = max(6, min(self::WIDTH - $width - 6, $anchor[0] - $width / 2));
+                $y = max(14, min(self::HEIGHT - 6, $anchor[1] + 4 + $offset));
+                imagettftext($image, $size, 0, (int) round($x), (int) round($y), $lineColor, $bold, $textLine);
+            }
         }
 
         $path = storage_path('app/exports');
