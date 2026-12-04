@@ -3,21 +3,24 @@
 namespace App\Services\Export;
 
 /**
- * Draws the same radar chart as the results page (teal actual, amber dashed expected)
- * with GD so DomPDF can embed it as a PNG. Axis labels show the type and competency
- * name, e.g. "CC การบริการที่ดี".
+ * Server-side twin of resources/js/Components/CompetencySpiderChart.vue:
+ * teal actual line with white points, amber dashed expected line, and labels that
+ * show the type above a parenthesised competency name. Drawn with GD so DomPDF
+ * can embed it as a PNG.
  */
 class RadarChartService
 {
-    private const WIDTH = 640;
+    private const WIDTH = 780;
 
-    private const HEIGHT = 500;
+    private const HEIGHT = 560;
 
-    private const CX = 320;
+    private const CX = 390;
 
-    private const CY = 255;
+    private const CY = 262;
 
     private const RADIUS = 150;
+
+    private const NAME_MAX_WIDTH = 190;
 
     /** @param array<int, string> $types competency type per axis (CC/FC/MC) */
     public function render(array $labels, array $actual, array $expected = [], array $types = []): string
@@ -27,7 +30,7 @@ class RadarChartService
         imagefill($image, 0, 0, imagecolorallocate($image, 255, 255, 255));
 
         $grid = imagecolorallocate($image, 217, 226, 232);
-        $dark = imagecolorallocate($image, 55, 65, 81);
+        $dark = imagecolorallocate($image, 75, 85, 99);
         $actualColor = imagecolorallocate($image, 15, 118, 110);
         $actualFill = imagecolorallocatealpha($image, 15, 118, 110, 104);
         $expectedColor = imagecolorallocate($image, 217, 119, 6);
@@ -38,15 +41,18 @@ class RadarChartService
             'MC' => imagecolorallocate($image, 109, 40, 217),
         ];
 
+        $font = base_path('resources/fonts/Sarabun-Regular.ttf');
+        $bold = base_path('resources/fonts/Sarabun-Bold.ttf');
+
         $count = max(count($labels), 3);
         $step = 360 / $count;
 
         for ($level = 1; $level <= 5; $level++) {
-            $rings = [];
+            $ring = [];
             for ($i = 0; $i < $count; $i++) {
-                $rings[] = $this->point($i, $step, $level / 5);
+                $ring[] = $this->point($i, $step, $level / 5);
             }
-            $this->outline($image, $rings, $grid, 1);
+            $this->outline($image, $ring, $grid, 1);
         }
 
         for ($i = 0; $i < $count; $i++) {
@@ -57,27 +63,49 @@ class RadarChartService
         $this->series($image, $expected, $expectedColor, $expectedFill, 2, $step, $count, true, false);
         $this->series($image, $actual, $actualColor, $actualFill, 3, $step, $count, false, true);
 
-        $font = base_path('resources/fonts/Sarabun-Regular.ttf');
-        $bold = base_path('resources/fonts/Sarabun-Bold.ttf');
-
         for ($i = 0; $i < $count; $i++) {
-            $anchor = $this->point($i, $step, 1, 38);
+            $angle = deg2rad(-90 + $i * $step);
+            $anchorX = self::CX + (self::RADIUS + 26) * cos($angle);
+            $anchorY = self::CY + (self::RADIUS + 26) * sin($angle);
+
             $label = trim((string) ($labels[$i] ?? ''));
             $parts = explode(' ', $label, 2);
             $type = strtoupper($parts[0] ?? '');
-            $name = $this->shorten($parts[1] ?? '');
+            $name = trim($parts[1] ?? '');
+            $name = $name !== '' ? '('.$name.')' : '';
             $color = $typeColors[$type] ?? $dark;
 
-            foreach ([[$type, 13, $color, 0], [$name, 14, $dark, 19]] as [$textLine, $size, $lineColor, $offset]) {
-                if ($textLine === '') {
-                    continue;
-                }
+            $lines = [];
+            if ($type !== '') {
+                $lines[] = [$type, 13, $color];
+            }
+            foreach ($this->wrap($name, 14, $font, self::NAME_MAX_WIDTH) as $line) {
+                $lines[] = [$line, 14, $dark];
+            }
 
-                $box = imagettfbbox($size, 0, $bold, $textLine);
+            $lineHeight = 19;
+            $blockHeight = count($lines) * $lineHeight;
+            $startY = $anchorY + 5;
+
+            $aboveCenter = sin($angle) < -0.5;
+            if ($aboveCenter) {
+                $startY = $anchorY - $blockHeight + 14;
+            }
+
+            foreach ($lines as $index => [$textLine, $size, $lineColor]) {
+                $box = imagettfbbox($size, 0, $font, $textLine);
                 $width = abs($box[2] - $box[0]);
-                $x = max(6, min(self::WIDTH - $width - 6, $anchor[0] - $width / 2));
-                $y = max(14, min(self::HEIGHT - 6, $anchor[1] + 4 + $offset));
-                imagettftext($image, $size, 0, (int) round($x), (int) round($y), $lineColor, $bold, $textLine);
+                $cos = cos($angle);
+                if ($cos > 0.35) {
+                    $x = $anchorX;
+                } elseif ($cos < -0.35) {
+                    $x = $anchorX - $width;
+                } else {
+                    $x = $anchorX - $width / 2;
+                }
+                $x = max(6, min(self::WIDTH - $width - 6, $x));
+                $y = $startY + $index * $lineHeight;
+                imagettftext($image, $size, 0, (int) round($x), (int) round($y), $lineColor, $font, $textLine);
             }
         }
 
@@ -93,23 +121,42 @@ class RadarChartService
         return $file;
     }
 
-    /** @return array{0:float,1:float} */
-    private function point(int $index, float $step, float $ratio, int $padding = 0): array
+    /** @return array<int, string> */
+    private function wrap(string $text, int $size, string $font, int $maxWidth): array
     {
-        $angle = deg2rad(-90 + $index * $step);
-        $radius = self::RADIUS * $ratio + $padding;
+        if ($text === '') {
+            return [];
+        }
 
-        return [
-            self::CX + $radius * cos($angle),
-            self::CY + $radius * sin($angle),
-        ];
+        $lines = [];
+        $current = '';
+        foreach (preg_split('//u', $text, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $char) {
+            $candidate = $current.$char;
+            $box = imagettfbbox($size, 0, $font, $candidate);
+            if ($current !== '' && abs($box[2] - $box[0]) > $maxWidth) {
+                $lines[] = $current;
+                $current = $char;
+            } else {
+                $current = $candidate;
+            }
+        }
+
+        if ($current !== '') {
+            $lines[] = $current;
+        }
+
+        return array_slice($lines, 0, 3);
     }
 
-    private function shorten(string $label): string
+    /** @return array{0:float,1:float} */
+    private function point(int $index, float $step, float $ratio): array
     {
-        $label = trim($label);
+        $angle = deg2rad(-90 + $index * $step);
 
-        return mb_strlen($label) > 22 ? mb_substr($label, 0, 21).'…' : $label;
+        return [
+            self::CX + self::RADIUS * $ratio * cos($angle),
+            self::CY + self::RADIUS * $ratio * sin($angle),
+        ];
     }
 
     private function series($image, array $values, int $line, ?int $fill, int $thickness, float $step, int $count, bool $dashed, bool $points): void
