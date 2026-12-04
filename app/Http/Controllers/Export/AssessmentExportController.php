@@ -29,10 +29,17 @@ class AssessmentExportController extends Controller
         $round = $this->export->round($roundId);
         abort_unless($round, 404);
 
+        $scope = (string) $request->query('scope', 'all');
+        $ids = $this->queryIds($request, $scope);
+        $userIds = $this->resolveUserIds($roundId, $scope, $ids);
+        if ($scope !== 'all' && $userIds === []) {
+            abort(404);
+        }
+
         $scores = $this->export->scores($roundId);
         $competencyIds = collect($scores)->flatMap(fn (array $rows): array => array_keys($rows))->unique()->values()->all();
         $competencies = $this->export->competencies($roundId, $competencyIds);
-        $people = $this->export->people($roundId);
+        $people = $this->export->people($roundId, $userIds);
 
         $spreadsheet = new Spreadsheet();
         $supervisors = array_values(array_filter($people, fn (array $row): bool => in_array($row['role'], ['dept_head', 'supervisor'], true)));
@@ -54,18 +61,16 @@ class AssessmentExportController extends Controller
     {
         $roundId = (int) $request->query('round');
         $scope = (string) $request->query('scope', 'user');
-        $ids = array_values(array_filter(array_map('intval', (array) $request->query('ids', []))));
+        $ids = $this->queryIds($request, $scope);
         abort_unless($roundId > 0, 404);
 
         $round = $this->export->round($roundId);
         abort_unless($round, 404);
 
-        $userIds = match ($scope) {
-            'unit' => $this->userIdsByOrganization($roundId, $ids, 'unit'),
-            'work' => $this->userIdsByOrganization($roundId, $ids, 'work'),
-            'all' => array_map(fn (array $row): int => (int) $row['user']->id, $this->export->people($roundId)),
-            default => $ids,
-        };
+        $userIds = $this->resolveUserIds($roundId, $scope, $ids);
+        if ($scope !== 'all' && $userIds === []) {
+            abort(404);
+        }
 
         $people = $this->export->people($roundId, $userIds);
         abort_if($people === [], 404);
@@ -219,6 +224,28 @@ class AssessmentExportController extends Controller
             ->deleteFileAfterSend(true);
     }
 
+    /** @param array<int, int> $ids */
+    /** @return array<int, int|string> */
+    private function queryIds(Request $request, string $scope): array
+    {
+        $ids = array_values(array_filter((array) $request->query('ids', []), fn ($id) => $id !== '' && $id !== null));
+
+        return $scope === 'user'
+            ? array_map('intval', $ids)
+            : array_map('strval', $ids);
+    }
+    private function resolveUserIds(int $roundId, string $scope, array $ids): array
+    {
+        if ($scope === 'all') {
+            return array_map(fn (array $row): int => (int) $row['user']->id, $this->export->people($roundId));
+        }
+
+        if (in_array($scope, ['division', 'work', 'unit'], true)) {
+            return $this->userIdsByOrganization($roundId, $ids, $scope);
+        }
+
+        return $ids;
+    }
     private function userIdsByOrganization(int $roundId, array $ids, string $scope): array
     {
         return collect($this->export->people($roundId))
