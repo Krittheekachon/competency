@@ -8,6 +8,7 @@ import SupportDivisionDialog from './SupportDivisionDialog.vue';
 type AttentionWorklineKey = 'all' | 'academic' | 'support' | 'management' | 'other';
 
 const props = defineProps<{
+  canExport?: boolean;
   analytics?: any;
   module?: 'assessment' | 'idp';
   title?: string;
@@ -583,6 +584,7 @@ onBeforeUnmount(() => {
           <div>
             <h2>ผลการประเมินแยกตามสายงาน</h2>
           </div>
+          <button v-if="canExport" class="btn btn-s btn-sm" type="button" @click="$emit('export-results')">ส่งออกผลประเมิน</button>
         </header>
 
         <div class="workline-cards" aria-label="ผลการประเมินแยกตามสายงาน">
