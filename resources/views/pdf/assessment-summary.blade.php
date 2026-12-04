@@ -73,11 +73,6 @@
         <div class="chart">
             <img src="{{ str_replace('\\', '/', $chartPath) }}">
         </div>
-        <div class="chart-caption">
-            {{ $chartType === 'radar' ? 'ตัวเลขบนแกนตรงกับลำดับในตาราง' : 'กราฟแท่งแสดงร้อยละของผู้ที่ถึงเกณฑ์' }}
-            · ตัวชี้วัดคือสัดส่วนผู้ที่ผลประเมินถึงระดับคาดหวัง
-        </div>
-        <div class="scale">สเกล 0% · 25% · 50% · 75% · 100%</div>
     @else
         <div class="note">ยังไม่มีผู้ประเมินที่ให้คะแนนในขอบเขตนี้ จึงยังสรุปสัดส่วนไม่ได้</div>
     @endif
@@ -110,7 +105,7 @@
     @endif
 
     @foreach (array_chunk($rows, 6, true) as $chunkIndex => $chunk)
-        <div @if ($chunkIndex > 0 || count($rows) > 6) style="page-break-before: always;" @endif>
+        <div style="page-break-before: always;">
             <table class="result">
                 <thead>
                     <tr>

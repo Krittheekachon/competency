@@ -202,9 +202,9 @@ class RadarChartService
     public function renderPercent(array $labels, array $percents, array $types = []): string
     {
         $width = 660;
-        $height = 520;
+        $height = 560;
         $cx = 330;
-        $cy = 266;
+        $cy = 258;
         $radius = 180;
         $image = imagecreatetruecolor($width, $height);
         imagealphablending($image, true);
@@ -285,6 +285,19 @@ class RadarChartService
                 $y = max(14, min($height - 6, $top + $index * $lineHeight));
                 imagettftext($image, $size, 0, (int) round($x), (int) round($y), $lineColor, $font, $textLine);
             }
+        }
+
+        // Scale ruler inside the image: 0 / 25 / 50 / 75 / 100 %.
+        $scaleY = $height - 24;
+        $scaleLeft = 60;
+        $scaleRight = $width - 60;
+        imageline($image, $scaleLeft, $scaleY, $scaleRight, $scaleY, $grid);
+        foreach ([0, 25, 50, 75, 100] as $tickPercent) {
+            $tickX = $scaleLeft + ($scaleRight - $scaleLeft) * $tickPercent / 100;
+            imageline($image, (int) $tickX, $scaleY - 4, (int) $tickX, $scaleY + 4, $grid);
+            $tickLabel = $tickPercent.'%';
+            $box = imagettfbbox(9, 0, $font, $tickLabel);
+            imagettftext($image, 9, 0, (int) round($tickX - abs($box[2] - $box[0]) / 2), $scaleY - 8, $dark, $font, $tickLabel);
         }
 
         return $this->save($image);
