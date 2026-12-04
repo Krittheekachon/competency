@@ -51,6 +51,9 @@
             &nbsp;&nbsp;
             <span style="display: inline-block; width: 18px; border-top: 2px dashed #d97706; vertical-align: middle; margin-right: 4px;"></span>ระดับคาดหวัง
         </div>
+        <div style="text-align: center; margin: -6px 0 12px; font-size: 10px; color: #6b7280;">
+            หมายเลขบนกราฟตรงกับลำดับในตารางด้านล่าง
+        </div>
     @endif
 
     <table class="result">
