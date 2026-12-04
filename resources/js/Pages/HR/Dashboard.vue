@@ -125,6 +125,104 @@ const selectedWorkline = ref('');
 const selectedOrgScope = ref('');
 const selectedPosition = ref('');
 const selectedEmploymentTypeId = ref(null);
+const exportOpen = ref(false);
+const exportRoundId = ref(null);
+const exportScope = ref('all');
+const exportMode = ref('individual');
+const exportPeople = ref([]);
+const exportSelected = ref([]);
+const exportOrg = ref([]);
+const exportSearch = ref('');
+const exportScopes = [
+    { value: 'all', label: 'ทั้งคณะ' },
+    { value: 'division', label: 'ฝ่าย' },
+    { value: 'work', label: 'งาน' },
+    { value: 'unit', label: 'หน่วย' },
+    { value: 'user', label: 'รายบุคคล' },
+];
+const exportScopeLabel = computed(() => exportScopes.find((scope) => scope.value === exportScope.value)?.label || '');
+const exportOptions = computed(() => {
+    const q = exportSearch.value.trim().toLowerCase();
+    if (exportScope.value === 'user') {
+        return exportPeople.value
+            .filter((person) => !q || person.name.toLowerCase().includes(q) || [person.division, person.work, person.unit].join(' ').toLowerCase().includes(q))
+            .map((person) => ({ value: person.id, label: person.name, hint: [person.division, person.work, person.unit].filter(Boolean).join(' > ') }));
+    }
+    const key = exportScope.value;
+    const seen = new Map();
+    exportPeople.value.forEach((person) => {
+        const value = person[key] || '';
+        if (value && !seen.has(value)) {
+            seen.set(value, [person.division, person.work, person.unit].filter(Boolean).join(' > '));
+        }
+    });
+    return [...seen.entries()]
+        .filter(([value, path]) => !q || value.toLowerCase().includes(q) || path.toLowerCase().includes(q))
+        .sort((a, b) => a[0].localeCompare(b[0], 'th'))
+        .map(([value, hint]) => ({ value, label: value, hint }));
+});
+const exportSelection = computed(() => (exportScope.value === 'user' ? exportSelected.value : exportOrg.value));
+const canExport = computed(() => Boolean(exportRoundId.value) && (exportScope.value === 'all' || exportSelection.value.length > 0));
+const exportResultHint = computed(() => {
+    if (exportMode.value === 'summary') {
+        return 'ไฟล์สรุปรวม 1 ไฟล์';
+    }
+    if (exportScope.value === 'all') return 'ทุกคนในรอบนี้';
+    if (exportScope.value === 'user') return exportSelected.value.length ? `เลือก ${exportSelected.value.length} คน` : 'ยังไม่ได้เลือก';
+    return exportOrg.value.length ? `เลือก ${exportOrg.value.length} ${exportScopeLabel.value}` : 'ยังไม่ได้เลือก';
+});
+const isExportOptionSelected = (value) => exportSelection.value.includes(value);
+const toggleExportOption = (value) => {
+    const target = exportScope.value === 'user' ? exportSelected : exportOrg;
+    const next = new Set(target.value);
+    next.has(value) ? next.delete(value) : next.add(value);
+    target.value = [...next];
+};
+const toggleExportAllOptions = () => {
+    const target = exportScope.value === 'user' ? exportSelected : exportOrg;
+    const all = exportOptions.value.map((option) => option.value);
+    target.value = target.value.length === all.length ? [] : all;
+};
+const openExport = async () => {
+    exportOpen.value = true;
+    exportSearch.value = '';
+    if (!exportRoundId.value) {
+        const rounds = props.assessmentRounds || [];
+        exportRoundId.value = (rounds.find((round) => round.isActive) || rounds[0])?.id || null;
+    }
+    await loadExportPeople();
+};
+const loadExportPeople = async () => {
+    exportSelected.value = [];
+    exportOrg.value = [];
+    exportSearch.value = '';
+    if (!exportRoundId.value) {
+        exportPeople.value = [];
+        return;
+    }
+    const response = await fetch(route('hr.results.export.people', { round: exportRoundId.value }), {
+        headers: { Accept: 'application/json' },
+    });
+    exportPeople.value = response.ok ? (await response.json()).people || [] : [];
+};
+const exportParams = () => {
+    const params = { round: exportRoundId.value, scope: exportScope.value, mode: exportMode.value };
+    if (exportMode.value === 'summary') {
+        params.label = exportScope.value === 'all'
+            ? 'ทั้งคณะ'
+            : (exportScope.value === 'user' ? 'บุคลากรที่เลือก' : exportSelection.value.join(', '));
+    }
+    if (exportScope.value !== 'all') params.ids = exportSelection.value;
+    return params;
+};
+const runPdfExport = () => {
+    if (!canExport.value) return;
+    window.open(route('hr.results.export.pdf', exportParams()), '_blank');
+};
+const runExcelExport = () => {
+    if (!canExport.value) return;
+    window.open(route('hr.results.export.excel', exportParams()), '_blank');
+};
 const overrideTypeId = ref(null);
 const selectedConfigRoundId = ref(null);
 const dictionarySearch = ref('');
@@ -856,6 +954,82 @@ const formatWeight = (weight) => {
                 <button class="btn btn-s btn-sm" type="button" @click="logout">ออกจากระบบ</button>
             </header>
 
+            <div v-if="exportOpen" class="export-backdrop" @click.self="exportOpen = false">
+                <div class="export-modal" role="dialog" aria-modal="true" aria-label="ส่งออกผลการประเมิน">
+                    <header class="export-head">
+                        <div>
+                            <h3>ส่งออกผลการประเมิน</h3>
+                            <p>เลือกระดับข้อมูลให้แคบลงได้ตามต้องการ แล้วดาวน์โหลดเป็น PDF หรือ Excel</p>
+                        </div>
+                        <button class="export-close" type="button" aria-label="ปิดหน้าต่าง" @click="exportOpen = false">×</button>
+                    </header>
+
+                    <div class="export-body">
+                        <label class="export-field">
+                            <span>รอบประเมิน</span>
+                            <select v-model.number="exportRoundId" class="sel" @change="loadExportPeople">
+                                <option v-for="round in (assessmentRounds || [])" :key="round.id" :value="round.id">{{ round.name }}</option>
+                            </select>
+                        </label>
+
+                        <div class="export-field">
+                            <span>ระดับข้อมูล</span>
+                            <div class="export-scopes" role="tablist" aria-label="ระดับข้อมูล">
+                                <button
+                                    v-for="scope in exportScopes"
+                                    :key="scope.value"
+                                    type="button"
+                                    role="tab"
+                                    class="export-scope"
+                                    :class="{ on: exportScope === scope.value }"
+                                    :aria-selected="exportScope === scope.value"
+                                    @click="exportScope = scope.value; exportOrg = []; exportSelected = []; exportSearch = ''"
+                                >{{ scope.label }}</button>
+                            </div>
+                        </div>
+
+                                                <div class="export-field">
+                            <span>รูปแบบผลลัพธ์</span>
+                            <div class="export-scopes" role="tablist" aria-label="รูปแบบผลลัพธ์">
+                                <button type="button" role="tab" class="export-scope" :class="{ on: exportMode === 'individual' }" :aria-selected="exportMode === 'individual'" @click="exportMode = 'individual'">รายบุคคล (ZIP)</button>
+                                <button type="button" role="tab" class="export-scope" :class="{ on: exportMode === 'summary' }" :aria-selected="exportMode === 'summary'" @click="exportMode = 'summary'">สรุปรวม (ไฟล์เดียว)</button>
+                            </div>
+                        </div>
+<div v-if="exportScope !== 'all'" class="export-field">
+                            <span>เลือก{{ exportScopeLabel }}</span>
+                            <input v-model="exportSearch" class="inp export-search" type="search" :placeholder="`ค้นหา${exportScopeLabel}...`" />
+                            <div class="export-list">
+                                <label v-for="option in exportOptions" :key="option.value" class="export-option">
+                                    <input
+                                        type="checkbox"
+                                        :checked="isExportOptionSelected(option.value)"
+                                        @change="toggleExportOption(option.value)"
+                                    />
+                                    <span class="export-option-text">
+                                        <strong>{{ option.label }}</strong>
+                                        <small v-if="option.hint && option.hint !== option.label">{{ option.hint }}</small>
+                                    </span>
+                                </label>
+                                <p v-if="exportOptions.length === 0" class="export-empty">ไม่พบข้อมูลในรอบนี้</p>
+                            </div>
+                            <div class="export-bulk">
+                                <button type="button" class="export-link" @click="toggleExportAllOptions">เลือกทั้งหมดที่แสดง</button>
+                                <span>{{ exportResultHint }}</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <footer class="export-foot">
+                        <span class="export-summary">{{ exportResultHint }}</span>
+                        <div class="export-actions">
+                            <button class="btn btn-s" type="button" :disabled="!canExport" @click="runExcelExport">Excel</button>
+                            <button class="btn btn-p" type="button" :disabled="!canExport" @click="runPdfExport">PDF</button>
+                        </div>
+                    </footer>
+                </div>
+            </div>
+
+
             <main class="content">
                 <EmployeeAssess
                     v-if="activePage === 'emp-assess'"
@@ -1218,6 +1392,8 @@ const formatWeight = (weight) => {
                     v-else-if="activePage === 'faculty-assessment-overview'"
                     :analytics="props.facultyAnalytics"
                     module="assessment"
+                    :can-export="true"
+                    @export-results="openExport"
                 />
 
                 <FacultyOverview
@@ -3442,4 +3618,32 @@ const formatWeight = (weight) => {
 .competency-workspace .mc-workline-restriction { font-size: 13px; color: #5f6673; white-space: nowrap; }
 .position-segments button .type-count { display: inline-grid; place-items: center; min-width: 20px; margin-left: 6px; padding: 0 6px; border-radius: 999px; background: rgba(0, 0, 0, .06); font-size: 11px; font-weight: 600; }
 .competency-lock-banner { margin: 0 0 14px; padding: 12px 14px; border: 1px solid #fcd34d; border-radius: 10px; background: #fffbeb; color: #92400e; font-size: 13px; line-height: 1.6; }
+.export-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 20px; background: rgba(17, 24, 39, .5); }
+.export-modal { width: min(600px, 100%); max-height: min(86vh, 780px); display: flex; flex-direction: column; border-radius: 18px; background: #fff; box-shadow: 0 32px 80px rgba(0, 0, 0, .3); overflow: hidden; }
+.export-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 20px 22px 16px; border-bottom: 1px solid #eef0f3; }
+.export-head h3 { margin: 0 0 4px; font-size: 18px; letter-spacing: -.01em; }
+.export-head p { margin: 0; color: #6b7280; font-size: 12.5px; line-height: 1.6; }
+.export-close { width: 32px; height: 32px; border: 0; border-radius: 999px; background: #f3f4f6; color: #374151; font-size: 18px; line-height: 1; cursor: pointer; }
+.export-close:hover { background: #e5e7eb; }
+.export-body { display: flex; flex-direction: column; gap: 16px; padding: 18px 22px; overflow: auto; }
+.export-field { display: flex; flex-direction: column; gap: 7px; font-size: 12px; color: #6b7280; }
+.export-field > span { font-weight: 600; color: #374151; }
+.export-scopes { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px; border: 1px solid #e5e7eb; border-radius: 12px; background: #f9fafb; }
+.export-scope { border: 0; border-radius: 9px; padding: 7px 14px; background: transparent; color: #4b5563; font-size: 12.5px; cursor: pointer; }
+.export-scope:hover { background: #eef0f3; }
+.export-scope.on { background: #fff; color: #b91c1c; font-weight: 700; box-shadow: 0 1px 3px rgba(0, 0, 0, .12); }
+.export-search { width: 100%; }
+.export-list { max-height: 230px; overflow: auto; border: 1px solid #eef0f3; border-radius: 12px; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
+.export-option { display: flex; align-items: center; gap: 9px; padding: 7px 8px; border-radius: 8px; cursor: pointer; }
+.export-option:hover { background: #f9fafb; }
+.export-option input { accent-color: #b91c1c; }
+.export-option-text { display: flex; flex-direction: column; }
+.export-option-text strong { font-weight: 600; color: #1f2937; font-size: 12.5px; }
+.export-option-text small { color: #9ca3af; font-size: 11px; }
+.export-empty { padding: 14px; margin: 0; text-align: center; color: #9ca3af; font-size: 12px; }
+.export-bulk { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; color: #6b7280; }
+.export-link { border: 0; background: none; color: #b91c1c; font-weight: 600; font-size: 11.5px; cursor: pointer; padding: 0; text-decoration: underline; }
+.export-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 22px; border-top: 1px solid #eef0f3; background: #fcfcfd; }
+.export-summary { color: #6b7280; font-size: 12px; }
+.export-actions { display: flex; gap: 8px; }
 </style>

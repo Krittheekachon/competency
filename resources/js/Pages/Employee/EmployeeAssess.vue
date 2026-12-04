@@ -545,6 +545,18 @@ const uploadEvidence = async () => {
     isUploadingEvidence.value = false;
   }
 };
+// Google-Docs style: a pasted/typed link uploads itself; no extra confirm button.
+let linkUploadTimer: ReturnType<typeof setTimeout> | null = null;
+const uploadEvidenceLinkIfReady = () => {
+  const url = evidenceLinkUrl.value.trim();
+  if (!url || isUploadingEvidence.value) return;
+  if (!/^https?:\/\/\S+\.\S+/i.test(url)) return;
+  uploadEvidence();
+};
+const scheduleLinkUpload = () => {
+  if (linkUploadTimer) clearTimeout(linkUploadTimer);
+  linkUploadTimer = setTimeout(uploadEvidenceLinkIfReady, 120);
+};
 const uploadEvidenceFiles = () => {
   if (evidenceFileInput.value?.files?.length) uploadEvidence();
 };
@@ -1100,16 +1112,14 @@ onBeforeUnmount(() => {
                   :disabled="isUploadingEvidence"
                   @change="uploadEvidenceFiles"
                 />
-                <small class="emp-evidence-hint"><span class="emp-required">*</span> รองรับไฟล์รูปภาพ PDF และไฟล์ข้อความ ขนาดไม่เกิน 10 MB ต่อไฟล์</small>
+                <small class="emp-evidence-hint"><span class="emp-required">*</span> เลือกไฟล์แล้วระบบแนบให้ทันที · รูปภาพ PDF หรือข้อความ ไม่เกิน 10 MB ต่อไฟล์</small>
               </div>
               <div class="emp-evidence-block">
                 <span class="emp-evidence-label">หรือแนบลิงก์</span>
                 <div class="emp-evidence-link">
-                  <input v-model="evidenceLinkUrl" class="inp" type="url" placeholder="วางลิงก์ https://..." @keydown.enter.prevent="uploadEvidence" />
+                  <input v-model="evidenceLinkUrl" class="inp" type="url" placeholder="วางลิงก์ https://..." @paste="scheduleLinkUpload" @blur="uploadEvidenceLinkIfReady" @keydown.enter.prevent="uploadEvidence" />
                   <input v-model="evidenceLinkDescription" class="inp" type="text" maxlength="255" placeholder="คำอธิบาย (ถ้ามี)" @keydown.enter.prevent="uploadEvidence" />
-                  <button class="btn btn-p btn-sm" type="button" :disabled="isUploadingEvidence || !evidenceLinkUrl.trim()" @click="uploadEvidence">
-                    {{ isUploadingEvidence ? 'กำลังแนบ...' : '+ เพิ่มลิงก์' }}
-                  </button>
+
                 </div>
               </div>
             </div>

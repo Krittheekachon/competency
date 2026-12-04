@@ -160,6 +160,14 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::post('/fc-topic-selections/approve', [FcTopicSelectionApprovalController::class, 'approve'])->name('fc-topic-selections.approve');
     Route::post('/fc-topic-selections/reject', [FcTopicSelectionApprovalController::class, 'reject'])->name('fc-topic-selections.reject');
     Route::get('/employee/results/export', [\App\Http\Controllers\Employee\ResultsExportController::class, 'show'])->name('employee.results.export');
+    Route::get('/hr/results/export/people', [\App\Http\Controllers\Export\AssessmentExportController::class, 'people'])
+        ->middleware('role:hr,admin')->name('hr.results.export.people');
+    Route::get('/hr/results/export/excel', [\App\Http\Controllers\Export\AssessmentExportController::class, 'excel'])
+        ->middleware('role:hr,admin')->name('hr.results.export.excel');
+    Route::get('/hr/results/export/pdf', [\App\Http\Controllers\Export\AssessmentExportController::class, 'pdf'])
+        ->middleware('role:hr,admin')->name('hr.results.export.pdf');
+    Route::get('/employee/results/export/pdf', [\App\Http\Controllers\Export\AssessmentExportController::class, 'employeePdf'])
+        ->name('employee.results.export.pdf');
     Route::get('/employee/history/idp', [DashboardController::class, 'idpHistory'])->name('employee.history.idp');
     Route::get('/employee/history/evaluations', [DashboardController::class, 'evaluationHistoryPeriods'])->name('employee.history.evaluation-periods');
     Route::get('/employee/history/evaluations/{round}', [DashboardController::class, 'evaluationHistory'])->whereNumber('round')->name('employee.history.evaluations');

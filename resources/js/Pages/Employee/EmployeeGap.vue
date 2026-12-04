@@ -56,6 +56,8 @@ const isHistorical = computed(() => !isCurrentRound.value);
 const rows = computed(() => isCurrentRound.value ? currentRows.value : historicalRows.value);
 // Printable summary of the round being viewed (opens in a new tab and offers "save as PDF").
 const exportUrl = computed(() => route('employee.results.export', { round: roundId.value || currentPeriodId.value || undefined, print: 1 }));
+// Server-rendered PDF of the signed-in user's own assessment result for the viewed round.
+const pdfUrl = computed(() => route('employee.results.export.pdf', { round: roundId.value || currentPeriodId.value || undefined }));
 
 // The results table shows six rows and scrolls for the rest; rows differ in height, so measure them.
 const VISIBLE_RESULT_ROWS = 6;
@@ -209,8 +211,7 @@ const formatGap = (value: unknown) => {
         <h1>ผลการประเมิน</h1>
       </div>
       <div class="gap-head-actions">
-        <a v-if="viewedUserId === 'self' && rows.length" class="btn btn-s btn-sm" :href="exportUrl" target="_blank" rel="noopener">ส่งออก PDF</a>
-        <button v-if="isCurrentRound" class="btn btn-s btn-sm" type="button" @click="setPage('emp-assess')">กลับไปประเมิน</button>
+        <a v-if="viewedUserId === 'self' && rows.length" class="btn btn-s btn-sm" :href="pdfUrl" target="_blank" rel="noopener">ส่งออกผลการประเมิน</a>
       </div>
     </div>
 
