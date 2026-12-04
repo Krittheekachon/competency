@@ -42,6 +42,12 @@
         </tr>
     </table>
 
+    @if (! empty($chartPath))
+        <div style="text-align: center; margin: 4px 0 12px;">
+            <img src="{{ str_replace('\\', '/', $chartPath) }}" style="width: 360px;">
+        </div>
+    @endif
+
     <table class="result">
         <thead>
             <tr>

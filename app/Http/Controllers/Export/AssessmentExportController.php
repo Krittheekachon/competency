@@ -119,7 +119,7 @@ class AssessmentExportController extends Controller
         $user = $person['user'];
         $scores = $this->export->scores((int) $round->id)[(int) $user->id] ?? [];
         $competencies = $this->export->competencies((int) $round->id, array_keys($scores));
-        $expected = $this->export->expected($user, array_keys($scores));
+        $expected = $this->export->expected($user, array_keys($scores), (int) $round->id);
 
         $rows = array_map(fn (array $competency): array => [
             'code' => $competency['code'],
@@ -130,6 +130,16 @@ class AssessmentExportController extends Controller
         ], $competencies);
 
         $actualValues = array_filter(array_column($rows, 'actual'), fn ($value) => $value !== null);
+        $chartPath = null;
+        if (count($rows) >= 3) {
+            $chartRows = array_slice($rows, 0, 10);
+            $chartPath = app(\App\Services\Export\RadarChartService::class)->render(
+                array_map(fn (array $row): string => preg_replace('/^ENG-/', '', $row['code']), $chartRows),
+                array_map(fn (array $row) => $row['actual'], $chartRows),
+                array_map(fn (array $row) => $row['expected'], $chartRows),
+                'Competency Radar'
+            );
+        }
 
         $pdf = Pdf::loadView('pdf.assessment-result', [
             'round' => $round,
@@ -138,6 +148,7 @@ class AssessmentExportController extends Controller
             'rows' => $rows,
             'average' => $actualValues === [] ? null : array_sum($actualValues) / count($actualValues),
             'exportedAt' => now(),
+            'chartPath' => $chartPath,
         ])->setPaper('a4')->setOption('defaultFont', 'Sarabun');
 
         $this->registerThaiFonts($pdf);

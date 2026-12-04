@@ -83,10 +83,23 @@ class AssessmentExportService
         return $scores;
     }
 
-    /** @return array<int, int|null> competencyId => expected level */
-    public function expected(User $user, array $competencyIds): array
+    /** @return array<int, int|null> competencyId => expected level for the exported round */
+    public function expected(User $user, array $competencyIds, int $roundId): array
     {
-        return $this->expectedLevels->forUserCompetencies($user, $competencyIds);
+        $round = DB::table('assessment_rounds')
+            ->where('id', $roundId)
+            ->first(['expected_level_mode', 'expected_level_fixed']);
+
+        if ($round?->expected_level_mode === 'fixed' && $round->expected_level_fixed !== null) {
+            return array_fill_keys($competencyIds, (int) $round->expected_level_fixed);
+        }
+
+        $level = $user->level_id
+            ? DB::table('levels')->where('id', $user->level_id)->value('expected_level')
+            : null;
+        $level = $level !== null ? (int) $level : null;
+
+        return array_fill_keys($competencyIds, $level);
     }
 
     public function filename(string $name, ?object $round, string $extension): string
