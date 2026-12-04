@@ -137,7 +137,7 @@ class AssessmentExportController extends Controller
                 array_map(fn (array $row): string => preg_replace('/^ENG-/', '', $row['code']), $chartRows),
                 array_map(fn (array $row) => $row['actual'], $chartRows),
                 array_map(fn (array $row) => $row['expected'], $chartRows),
-                'Competency Radar'
+                array_map(fn (array $row): string => $row['type'], $chartRows)
             );
         }
 
