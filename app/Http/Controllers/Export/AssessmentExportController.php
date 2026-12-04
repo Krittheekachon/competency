@@ -132,14 +132,39 @@ class AssessmentExportController extends Controller
         $actualValues = array_filter(array_column($rows, 'actual'), fn ($value) => $value !== null);
         $chartPath = null;
         if (count($rows) >= 3) {
-            $chartRows = array_slice($rows, 0, 10);
+            $chartRows = array_slice($rows, 0, 6);
+            $chartLabels = [];
+            foreach ($chartRows as $chartIndex => $chartRow) {
+                $chartLabels[] = ($chartIndex + 1).' '.$chartRow['type'].' '.$chartRow['name'];
+            }
             $chartPath = app(\App\Services\Export\RadarChartService::class)->render(
-                array_map(fn (array $row): string => $row['type'].' '.$row['name'], $chartRows),
+                $chartLabels,
                 array_map(fn (array $row) => $row['actual'], $chartRows),
                 array_map(fn (array $row) => $row['expected'], $chartRows),
                 array_map(fn (array $row): string => $row['type'], $chartRows)
             );
         }
+
+        $below = [];
+        foreach ($rows as $row) {
+            if ($row['actual'] === null || $row['expected'] === null) {
+                continue;
+            }
+            $delta = round((float) $row['actual'] - (float) $row['expected'], 2);
+            if ($delta < 0) {
+                $below[] = ['name' => $row['name'], 'diff' => $delta];
+            }
+        }
+        $worst = [];
+        if ($below !== []) {
+            $min = min(array_column($below, 'diff'));
+            foreach ($below as $item) {
+                if (abs($item['diff'] - $min) < 0.0001) {
+                    $worst[] = $item;
+                }
+            }
+        }
+        $summary = ['total' => count($rows), 'belowCount' => count($below), 'worst' => $worst];
 
         $pdf = Pdf::loadView('pdf.assessment-result', [
             'round' => $round,
@@ -149,6 +174,7 @@ class AssessmentExportController extends Controller
             'average' => $actualValues === [] ? null : array_sum($actualValues) / count($actualValues),
             'exportedAt' => now(),
             'chartPath' => $chartPath,
+            'summary' => $summary,
         ])->setPaper('a4')->setOption('defaultFont', 'Sarabun');
 
         $this->registerThaiFonts($pdf);

@@ -9,15 +9,15 @@ namespace App\Services\Export;
  */
 class RadarChartService
 {
-    private const WIDTH = 820;
+    private const WIDTH = 760;
 
-    private const HEIGHT = 600;
+    private const HEIGHT = 430;
 
-    private const CX = 410;
+    private const CX = 380;
 
-    private const CY = 292;
+    private const CY = 218;
 
-    private const RADIUS = 150;
+    private const RADIUS = 132;
 
     private const NAME_MAX_WIDTH = 230;
 
@@ -29,7 +29,7 @@ class RadarChartService
         imagealphablending($image, true);
         imagefill($image, 0, 0, imagecolorallocate($image, 255, 255, 255));
 
-        $grid = imagecolorallocate($image, 217, 226, 232);
+        $grid = imagecolorallocate($image, 156, 163, 175);
         $dark = imagecolorallocate($image, 55, 65, 81);
         $actualColor = imagecolorallocate($image, 15, 118, 110);
         $actualFill = imagecolorallocatealpha($image, 15, 118, 110, 104);
@@ -59,6 +59,13 @@ class RadarChartService
             imageline($image, self::CX, self::CY, (int) $outer[0], (int) $outer[1], $grid);
         }
 
+        // Scale ticks 1-5 on the top axis (the system scores on a 1-5 scale).
+        $scaleColor = imagecolorallocate($image, 107, 114, 128);
+        for ($level = 1; $level <= 5; $level++) {
+            $tick = $this->point(0, $step, $level / 5);
+            imagettftext($image, 11, 0, (int) $tick[0] + 8, (int) $tick[1] + 4, $scaleColor, $font, (string) $level);
+        }
+
         $this->series($image, $expected, $expectedColor, $expectedFill, 2, $step, $count, true, false);
         $this->series($image, $actual, $actualColor, $actualFill, 3, $step, $count, false, true);
 
@@ -69,14 +76,22 @@ class RadarChartService
             $anchorY = self::CY + (self::RADIUS + 34) * sin($angle);
 
             $label = trim((string) ($labels[$i] ?? ''));
-            $parts = preg_split('/\s+/u', $label, 2);
-            $type = strtoupper($parts[0] ?? '');
-            $name = trim($parts[1] ?? '');
+            $parts = preg_split('/\s+/u', $label, 3);
+            $number = '';
+            if (isset($parts[0]) && ctype_digit($parts[0])) {
+                $number = $parts[0];
+                $type = strtoupper($parts[1] ?? '');
+                $name = trim($parts[2] ?? '');
+            } else {
+                $type = strtoupper($parts[0] ?? '');
+                $name = trim($parts[1] ?? '');
+            }
             $color = $typeColors[$type] ?? $dark;
 
             $lines = [];
-            if ($type !== '') {
-                $lines[] = [$type, 13, $color, 0];
+            $heading = trim($number.' '.$type);
+            if ($heading !== '') {
+                $lines[] = [$heading, 13, $color, 0];
             }
             foreach ($this->wrap($name, 14, $font, self::NAME_MAX_WIDTH) as $nameLine) {
                 $lines[] = [$nameLine, 14, $dark, 0];
