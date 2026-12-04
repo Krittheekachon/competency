@@ -125,6 +125,67 @@ const selectedWorkline = ref('');
 const selectedOrgScope = ref('');
 const selectedPosition = ref('');
 const selectedEmploymentTypeId = ref(null);
+const exportOpen = ref(false);
+const exportRoundId = ref(null);
+const exportScope = ref('all');
+const exportPeople = ref([]);
+const exportSelected = ref([]);
+const exportOrg = ref([]);
+const exportAllSelected = computed(() => exportPeople.value.length > 0 && exportSelected.value.length === exportPeople.value.length);
+const exportOrgKey = computed(() => (exportScope.value === 'unit' ? 'division' : 'work'));
+const exportOrgOptions = computed(() => [...new Set(exportPeople.value.map((person) => person[exportOrgKey.value]).filter(Boolean))].sort());
+
+const openExport = async () => {
+    exportOpen.value = true;
+    if (!exportRoundId.value) {
+        const rounds = props.assessmentRounds || [];
+        exportRoundId.value = (rounds.find((round) => round.isActive) || rounds[0])?.id || null;
+    }
+    await loadExportPeople();
+};
+
+const loadExportPeople = async () => {
+    exportSelected.value = [];
+    exportOrg.value = [];
+    if (!exportRoundId.value) {
+        exportPeople.value = [];
+        return;
+    }
+    const response = await fetch(route('hr.results.export.people', { round: exportRoundId.value }), {
+        headers: { Accept: 'application/json' },
+    });
+    exportPeople.value = response.ok ? (await response.json()).people || [] : [];
+};
+
+const toggleExportOrg = (value) => {
+    const next = new Set(exportOrg.value);
+    next.has(value) ? next.delete(value) : next.add(value);
+    exportOrg.value = [...next];
+};
+
+const toggleExportPerson = (id) => {
+    const next = new Set(exportSelected.value);
+    next.has(id) ? next.delete(id) : next.add(id);
+    exportSelected.value = [...next];
+};
+
+const toggleExportAll = () => {
+    exportSelected.value = exportAllSelected.value ? [] : exportPeople.value.map((person) => person.id);
+};
+
+const runPdfExport = () => {
+    const params = { round: exportRoundId.value, scope: exportScope.value };
+    if (exportScope.value === 'user') {
+        if (exportSelected.value.length === 0) return;
+        params.ids = exportSelected.value;
+    } else if (exportScope.value === 'unit' || exportScope.value === 'work') {
+        if (exportOrg.value.length === 0) return;
+        params.ids = exportOrg.value;
+    }
+    window.open(route('hr.results.export.pdf', params), '_blank');
+};
+
+const runExcelExport = () => window.open(route('hr.results.export.excel', { round: exportRoundId.value }), '_blank');
 const overrideTypeId = ref(null);
 const selectedConfigRoundId = ref(null);
 const dictionarySearch = ref('');
@@ -856,6 +917,53 @@ const formatWeight = (weight) => {
                 <button class="btn btn-s btn-sm" type="button" @click="logout">ออกจากระบบ</button>
             </header>
 
+            <div v-if="exportOpen" class="export-backdrop" @click.self="exportOpen = false">
+                <div class="export-modal" role="dialog" aria-modal="true" aria-label="ส่งออกผลการประเมิน">
+                    <div class="export-modal-head">
+                        <h3>ส่งออกผลการประเมิน</h3>
+                        <button class="btn btn-s btn-sm" type="button" @click="exportOpen = false">ปิด</button>
+                    </div>
+
+                    <div class="fg">
+                        <label class="lbl">รอบประเมิน</label>
+                        <select v-model.number="exportRoundId" class="sel" @change="loadExportPeople">
+                            <option v-for="round in (assessmentRounds || [])" :key="round.id" :value="round.id">{{ round.name }}</option>
+                        </select>
+                    </div>
+
+                    <div class="fg">
+                        <label class="lbl">ระดับที่ต้องการ</label>
+                        <label class="export-radio"><input v-model="exportScope" type="radio" value="all"> ทั้งคณะ</label>
+                        <label class="export-radio"><input v-model="exportScope" type="radio" value="unit"> รายหน่วยงาน</label>
+                        <label class="export-radio"><input v-model="exportScope" type="radio" value="work"> รายงาน</label>
+                        <label class="export-radio"><input v-model="exportScope" type="radio" value="user"> รายบุคคล</label>
+                    </div>
+
+                    <div v-if="exportScope === 'user'" class="export-people">
+                        <label class="export-radio"><input type="checkbox" :checked="exportAllSelected" @change="toggleExportAll"> เลือกทั้งหมด</label>
+                        <label v-for="person in exportPeople" :key="person.id" class="export-person">
+                            <input type="checkbox" :checked="exportSelected.includes(person.id)" @change="toggleExportPerson(person.id)">
+                            <span>{{ person.name }}</span>
+                            <small>{{ [person.division, person.work, person.unit].filter(Boolean).join(' > ') }}</small>
+                        </label>
+                        <p v-if="exportPeople.length === 0" class="export-hint">ยังไม่มีผู้ถูกประเมินในรอบนี้</p>
+                    </div>
+
+                    <div v-else-if="exportScope === 'unit' || exportScope === 'work'" class="export-people">
+                        <label v-for="org in exportOrgOptions" :key="org" class="export-person">
+                            <input type="checkbox" :checked="exportOrg.includes(org)" @change="toggleExportOrg(org)">
+                            <span>{{ org }}</span>
+                        </label>
+                        <p v-if="exportOrgOptions.length === 0" class="export-hint">ไม่พบข้อมูลหน่วย/งานในรอบนี้</p>
+                    </div>
+
+                    <div class="modal-actions">
+                        <button class="btn btn-s" type="button" @click="runExcelExport">Excel</button>
+                        <button class="btn btn-p" type="button" :disabled="(exportScope === 'user' && exportSelected.length === 0) || ((exportScope === 'unit' || exportScope === 'work') && exportOrg.length === 0)" @click="runPdfExport">PDF</button>
+                    </div>
+                </div>
+            </div>
+
             <main class="content">
                 <EmployeeAssess
                     v-if="activePage === 'emp-assess'"
@@ -1218,6 +1326,8 @@ const formatWeight = (weight) => {
                     v-else-if="activePage === 'faculty-assessment-overview'"
                     :analytics="props.facultyAnalytics"
                     module="assessment"
+                    :can-export="true"
+                    @export-results="openExport"
                 />
 
                 <FacultyOverview
@@ -3442,4 +3552,14 @@ const formatWeight = (weight) => {
 .competency-workspace .mc-workline-restriction { font-size: 13px; color: #5f6673; white-space: nowrap; }
 .position-segments button .type-count { display: inline-grid; place-items: center; min-width: 20px; margin-left: 6px; padding: 0 6px; border-radius: 999px; background: rgba(0, 0, 0, .06); font-size: 11px; font-weight: 600; }
 .competency-lock-banner { margin: 0 0 14px; padding: 12px 14px; border: 1px solid #fcd34d; border-radius: 10px; background: #fffbeb; color: #92400e; font-size: 13px; line-height: 1.6; }
+.export-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 20px; background: rgba(17, 24, 39, .45); }
+.export-modal { width: min(560px, 100%); max-height: 85vh; overflow: auto; padding: 18px; border-radius: 14px; background: #fff; box-shadow: 0 24px 60px rgba(0, 0, 0, .25); }
+.export-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.export-modal-head h3 { margin: 0; font-size: 16px; }
+.export-radio { display: inline-flex; align-items: center; gap: 6px; margin: 0 14px 6px 0; font-size: 13px; cursor: pointer; }
+.export-people { max-height: 220px; overflow: auto; margin: 6px 0 12px; padding: 10px; border: 1px solid #e5e7eb; border-radius: 10px; }
+.export-person { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; padding: 4px 0; font-size: 13px; cursor: pointer; }
+.export-person small { color: #6b7280; font-size: 11px; }
+.export-hint { margin: 6px 0; color: #6b7280; font-size: 12px; }
+.export-modal .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
 </style>
