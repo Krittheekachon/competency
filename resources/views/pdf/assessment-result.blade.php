@@ -4,19 +4,7 @@
     <meta charset="utf-8">
     <title>ผลการประเมิน</title>
     <style>
-        @font-face {
-            font-family: 'Sarabun';
-            font-style: normal;
-            font-weight: normal;
-            src: url("file:///{{ str_replace('\\', '/', base_path('resources/fonts/Sarabun-Regular.ttf')) }}") format('truetype');
-        }
-        @font-face {
-            font-family: 'Sarabun';
-            font-style: normal;
-            font-weight: bold;
-            src: url("file:///{{ str_replace('\\', '/', base_path('resources/fonts/Sarabun-Bold.ttf')) }}") format('truetype');
-        }
-        * { font-family: 'Sarabun', sans-serif; }
+        * { font-family: 'Sarabun', 'DejaVu Sans', sans-serif; }
         body { font-size: 12px; color: #1f2937; }
         h1 { font-size: 18px; margin: 0 0 4px; }
         .muted { color: #6b7280; font-size: 11px; }

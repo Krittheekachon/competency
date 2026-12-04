@@ -131,7 +131,7 @@ class AssessmentExportController extends Controller
 
         $actualValues = array_filter(array_column($rows, 'actual'), fn ($value) => $value !== null);
 
-        return Pdf::loadView('pdf.assessment-result', [
+        $pdf = Pdf::loadView('pdf.assessment-result', [
             'round' => $round,
             'user' => $user,
             'organization' => $person['organization'],
@@ -139,6 +139,30 @@ class AssessmentExportController extends Controller
             'average' => $actualValues === [] ? null : array_sum($actualValues) / count($actualValues),
             'exportedAt' => now(),
         ])->setPaper('a4')->setOption('defaultFont', 'Sarabun');
+
+        $this->registerThaiFonts($pdf);
+
+        return $pdf;
+    }
+
+    /** DomPDF only embeds Thai glyphs when the family is registered from a real TTF. */
+    private function registerThaiFonts(\Barryvdh\DomPDF\PDF $pdf): void
+    {
+        $dompdf = $pdf->getDomPDF();
+        $options = $dompdf->getOptions();
+        $options->setChroot(base_path());
+        $options->setFontDir(storage_path('fonts'));
+        $options->setFontCache(storage_path('fonts'));
+
+        $metrics = $dompdf->getFontMetrics();
+        $metrics->registerFont(
+            ['family' => 'Sarabun', 'style' => 'normal', 'weight' => 'normal'],
+            base_path('resources/fonts/Sarabun-Regular.ttf')
+        );
+        $metrics->registerFont(
+            ['family' => 'Sarabun', 'style' => 'normal', 'weight' => 'bold'],
+            base_path('resources/fonts/Sarabun-Bold.ttf')
+        );
     }
 
     private function zipOfPeople(object $round, array $people): BinaryFileResponse
