@@ -61,6 +61,7 @@ class AssessmentExportController extends Controller
     {
         $roundId = (int) $request->query('round');
         $scope = (string) $request->query('scope', 'user');
+        $mode = (string) $request->query('mode', 'individual');
         $ids = $this->queryIds($request, $scope);
         abort_unless($roundId > 0, 404);
 
@@ -75,6 +76,9 @@ class AssessmentExportController extends Controller
         $people = $this->export->people($roundId, $userIds);
         abort_if($people === [], 404);
 
+        if ($mode === 'summary') {
+            return $this->summaryPdf($round, $people, $this->export->scores((int) $round->id));
+        }
         if (count($people) === 1) {
             $person = $people[0];
 
@@ -171,7 +175,7 @@ class AssessmentExportController extends Controller
         }
         $summary = ['total' => count($rows), 'belowCount' => count($below), 'worst' => $worst];
 
-        $pdf = Pdf::loadView('pdf.assessment-result', [
+        return $this->makePdf('pdf.assessment-result', [
             'round' => $round,
             'user' => $user,
             'organization' => $person['organization'],
@@ -180,8 +184,77 @@ class AssessmentExportController extends Controller
             'exportedAt' => now(),
             'chartPath' => $chartPath,
             'summary' => $summary,
-        ])->setPaper('a4')->setOption('defaultFont', 'Sarabun');
+        ]);
+    }
 
+    /** One merged report for every selected person. */
+    private function summaryPdf(object $round, array $people, array $scores)
+    {
+        $typeById = [];
+        foreach ($this->export->competencies((int) $round->id) as $competency) {
+            $type = in_array($competency['type'], ['FC1', 'FC2'], true) ? 'FC' : $competency['type'];
+            $typeById[$competency['id']] = in_array($type, ['CC', 'FC', 'MC'], true) ? $type : 'CC';
+        }
+
+        $rows = [];
+        foreach ($people as $person) {
+            $user = $person['user'];
+            $userScores = $scores[(int) $user->id] ?? [];
+            if ($userScores === []) {
+                continue;
+            }
+
+            $expected = $this->export->expected($user, array_keys($userScores), (int) $round->id);
+            $byType = ['CC' => [], 'FC' => [], 'MC' => []];
+            $below = 0;
+            $counted = 0;
+
+            foreach ($userScores as $competencyId => $value) {
+                $byType[$typeById[$competencyId] ?? 'CC'][] = (float) $value;
+                $expectedLevel = $expected[$competencyId] ?? null;
+                if ($expectedLevel !== null) {
+                    $counted++;
+                    if ((float) $value < (float) $expectedLevel) {
+                        $below++;
+                    }
+                }
+            }
+
+            $all = array_merge($byType['CC'], $byType['FC'], $byType['MC']);
+            $rows[] = [
+                'name' => trim(($user->title ?: '').$user->name),
+                'position' => $user->position,
+                'organization' => implode(' > ', array_filter($person['organization'])),
+                'count' => count($all),
+                'cc' => $this->average($byType['CC']),
+                'fc' => $this->average($byType['FC']),
+                'mc' => $this->average($byType['MC']),
+                'average' => $this->average($all),
+                'below' => $below,
+                'counted' => $counted,
+            ];
+        }
+
+        $averages = array_values(array_filter(array_column($rows, 'average'), fn ($value) => $value !== null));
+
+        return $this->makePdf('pdf.assessment-summary', [
+            'round' => $round,
+            'rows' => $rows,
+            'overallAverage' => $this->average($averages),
+            'totalBelow' => array_sum(array_column($rows, 'below')),
+            'totalCounted' => array_sum(array_column($rows, 'counted')),
+            'exportedAt' => now(),
+        ])->download($this->export->filename('ผลการประเมินสรุปรวม', $round, 'pdf'));
+    }
+
+    private function average(array $values): ?float
+    {
+        return $values === [] ? null : array_sum($values) / count($values);
+    }
+
+    private function makePdf(string $view, array $data): \Barryvdh\DomPDF\PDF
+    {
+        $pdf = Pdf::loadView($view, $data)->setPaper('a4')->setOption('defaultFont', 'Sarabun');
         $this->registerThaiFonts($pdf);
 
         return $pdf;

@@ -128,6 +128,7 @@ const selectedEmploymentTypeId = ref(null);
 const exportOpen = ref(false);
 const exportRoundId = ref(null);
 const exportScope = ref('all');
+const exportMode = ref('individual');
 const exportPeople = ref([]);
 const exportSelected = ref([]);
 const exportOrg = ref([]);
@@ -163,6 +164,9 @@ const exportOptions = computed(() => {
 const exportSelection = computed(() => (exportScope.value === 'user' ? exportSelected.value : exportOrg.value));
 const canExport = computed(() => Boolean(exportRoundId.value) && (exportScope.value === 'all' || exportSelection.value.length > 0));
 const exportResultHint = computed(() => {
+    if (exportMode.value === 'summary') {
+        return 'ไฟล์สรุปรวม 1 ไฟล์';
+    }
     if (exportScope.value === 'all') return 'ทุกคนในรอบนี้';
     if (exportScope.value === 'user') return exportSelected.value.length ? `เลือก ${exportSelected.value.length} คน` : 'ยังไม่ได้เลือก';
     return exportOrg.value.length ? `เลือก ${exportOrg.value.length} ${exportScopeLabel.value}` : 'ยังไม่ได้เลือก';
@@ -202,7 +206,7 @@ const loadExportPeople = async () => {
     exportPeople.value = response.ok ? (await response.json()).people || [] : [];
 };
 const exportParams = () => {
-    const params = { round: exportRoundId.value, scope: exportScope.value };
+    const params = { round: exportRoundId.value, scope: exportScope.value, mode: exportMode.value };
     if (exportScope.value !== 'all') params.ids = exportSelection.value;
     return params;
 };
@@ -979,7 +983,14 @@ const formatWeight = (weight) => {
                             </div>
                         </div>
 
-                        <div v-if="exportScope !== 'all'" class="export-field">
+                                                <div class="export-field">
+                            <span>รูปแบบผลลัพธ์</span>
+                            <div class="export-scopes" role="tablist" aria-label="รูปแบบผลลัพธ์">
+                                <button type="button" role="tab" class="export-scope" :class="{ on: exportMode === 'individual' }" :aria-selected="exportMode === 'individual'" @click="exportMode = 'individual'">รายบุคคล (ZIP)</button>
+                                <button type="button" role="tab" class="export-scope" :class="{ on: exportMode === 'summary' }" :aria-selected="exportMode === 'summary'" @click="exportMode = 'summary'">สรุปรวม (ไฟล์เดียว)</button>
+                            </div>
+                        </div>
+<div v-if="exportScope !== 'all'" class="export-field">
                             <span>เลือก{{ exportScopeLabel }}</span>
                             <input v-model="exportSearch" class="inp export-search" type="search" :placeholder="`ค้นหา${exportScopeLabel}...`" />
                             <div class="export-list">
