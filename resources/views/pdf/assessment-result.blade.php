@@ -44,7 +44,7 @@
 
     @if (! empty($chartPath))
         <div style="text-align: center; margin: 4px 0 6px;">
-            <img src="{{ str_replace('\\', '/', $chartPath) }}" style="width: 380px;">
+            <img src="{{ str_replace('\\', '/', $chartPath) }}" style="width: 470px;">
         </div>
         <div style="text-align: center; margin-bottom: 12px; font-size: 10px; color: #374151;">
             <span style="display: inline-block; width: 18px; height: 3px; background: #0f766e; vertical-align: middle; margin-right: 4px;"></span>คะแนนจริง

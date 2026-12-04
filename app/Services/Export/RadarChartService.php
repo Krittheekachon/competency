@@ -61,14 +61,14 @@ class RadarChartService
         $bold = base_path('resources/fonts/Sarabun-Bold.ttf');
 
         for ($i = 0; $i < $count; $i++) {
-            $anchor = $this->point($i, $step, 1, 34);
+            $anchor = $this->point($i, $step, 1, 38);
             $label = trim((string) ($labels[$i] ?? ''));
             $parts = explode(' ', $label, 2);
             $type = strtoupper($parts[0] ?? '');
             $name = $this->shorten($parts[1] ?? '');
             $color = $typeColors[$type] ?? $dark;
 
-            foreach ([[$type, 9, $color, 0], [$name, 10, $dark, 14]] as [$textLine, $size, $lineColor, $offset]) {
+            foreach ([[$type, 13, $color, 0], [$name, 14, $dark, 19]] as [$textLine, $size, $lineColor, $offset]) {
                 if ($textLine === '') {
                     continue;
                 }
@@ -109,7 +109,7 @@ class RadarChartService
     {
         $label = trim($label);
 
-        return mb_strlen($label) > 26 ? mb_substr($label, 0, 25).'…' : $label;
+        return mb_strlen($label) > 22 ? mb_substr($label, 0, 21).'…' : $label;
     }
 
     private function series($image, array $values, int $line, ?int $fill, int $thickness, float $step, int $count, bool $dashed, bool $points): void
