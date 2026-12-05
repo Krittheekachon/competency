@@ -327,7 +327,6 @@ class AssessmentExportController extends Controller
             'worstOverflow' => $worstOverflow,
             'allEqual' => $allEqual,
             'chartPath' => $chartPath,
-            'employmentType' => $employmentType,
             'chartType' => $chartType,
             'exportedAt' => now(),
         ])->download($this->export->filename('ผลการประเมินสรุปรวม_'.$unitLabel, $round, 'pdf'));
