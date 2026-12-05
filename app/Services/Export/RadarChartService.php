@@ -33,8 +33,8 @@ class RadarChartService
         $dark = imagecolorallocate($image, 55, 65, 81);
         $actualColor = imagecolorallocate($image, 15, 118, 110);
         $actualFill = imagecolorallocatealpha($image, 15, 118, 110, 104);
-        $expectedColor = imagecolorallocate($image, 217, 119, 6);
-        $expectedFill = imagecolorallocatealpha($image, 217, 119, 6, 117);
+        $expectedColor = imagecolorallocate($image, 55, 55, 55);
+        $expectedFill = imagecolorallocatealpha($image, 55, 55, 55, 120);
         $typeColors = [
             'CC' => imagecolorallocate($image, 15, 118, 110),
             'FC' => imagecolorallocate($image, 194, 65, 12),
@@ -66,7 +66,7 @@ class RadarChartService
             imagettftext($image, 11, 0, (int) $tick[0] + 8, (int) $tick[1] + 4, $scaleColor, $font, (string) $level);
         }
 
-        $this->series($image, $expected, $expectedColor, $expectedFill, 2, $step, $count, true, false);
+        $this->series($image, $expected, $expectedColor, $expectedFill, 3, $step, $count, true, false);
         $this->series($image, $actual, $actualColor, $actualFill, 3, $step, $count, false, true);
 
         for ($i = 0; $i < $count; $i++) {
