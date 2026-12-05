@@ -115,6 +115,7 @@ class RadarChartService
 
                 $x = max(8, min(self::WIDTH - $width - 8, $x));
                 $y = max(18, min(self::HEIGHT - 6, $top + $index * $lineHeight));
+                imagefilledrectangle($image, (int) round($x) - 1, (int) round($y) - 10, (int) round($x + $width) + 1, (int) round($y) + 3, imagecolorallocate($image, 255, 255, 255));
                 imagettftext($image, $size, 0, (int) round($x), (int) round($y), $lineColor, $font, $textLine);
             }
         }
@@ -283,6 +284,7 @@ class RadarChartService
                 $x = $cos > 0.35 ? $anchorX : ($cos < -0.35 ? $anchorX - $textWidth : $anchorX - $textWidth / 2);
                 $x = max(4, min($width - $textWidth - 4, $x));
                 $y = max(14, min($height - 6, $top + $index * $lineHeight));
+                imagefilledrectangle($image, (int) round($x) - 1, (int) round($y) - 10, (int) round($x + $textWidth) + 1, (int) round($y) + 3, imagecolorallocate($image, 255, 255, 255));
                 imagettftext($image, $size, 0, (int) round($x), (int) round($y), $lineColor, $font, $textLine);
             }
         }
