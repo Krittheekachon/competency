@@ -2,45 +2,46 @@
 <html lang="th">
 <head>
     <meta charset="utf-8">
-    <title>ผลการประเมินสมรรถนะ</title>
+    <title>สรุปผลการประเมินสมรรถนะ</title>
     <style>
-        @page { margin: 22px 32px 46px; }
+        @page { margin: 24px 34px 46px; }
         * { font-family: 'Sarabun', 'DejaVu Sans', sans-serif; }
-        body { font-size: 12px; line-height: 1.7; color: #1f2937; }
-        h1 { font-size: 19px; line-height: 1.4; margin: 0 0 2px; }
-        .muted { color: #6b7280; font-size: 11px; }
-        .header { border-bottom: 2px solid #b91c1c; padding-bottom: 6px; margin-bottom: 8px; }
-        .meta { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
-        .meta td { padding: 2px 6px; vertical-align: top; line-height: 1.7; }
-        .meta .label { color: #6b7280; width: 92px; }
+        body { font-size: 11.5px; line-height: 1.7; color: #000; }
+        .official-head { text-align: center; margin-bottom: 8px; }
+        .official-head .line1 { font-size: 13.5px; font-weight: 700; line-height: 1.5; }
+        .official-head .line2 { font-size: 11.5px; line-height: 1.6; margin-top: 2px; }
+        .rule { border-top: 1.2px solid #000; margin: 4px 0 10px; }
+        table.meta { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
+        table.meta td { padding: 2px 6px; vertical-align: top; line-height: 1.7; }
+        table.meta .label { color: #333; width: 96px; }
         .chart { text-align: center; margin: 0; }
-        .chart img { width: 100%; max-width: 540px; }
-        .legend { text-align: center; margin-bottom: 7px; font-size: 10px; color: #4b5563; }
-        .legend .swatch-line { display: inline-block; width: 18px; height: 3px; background: #0f766e; vertical-align: middle; margin-right: 4px; }
-        .legend .swatch-dash { display: inline-block; width: 18px; border-top: 2px dashed #d97706; vertical-align: middle; margin-right: 4px; }
+        .chart img { width: 100%; max-width: 500px; }
+        .legend { text-align: center; margin: 4px 0 10px; font-size: 10px; color: #222; }
+        .legend .solid { display: inline-block; width: 20px; height: 2px; background: #000; vertical-align: middle; margin-right: 4px; }
+        .legend .dash { display: inline-block; width: 20px; border-top: 2px dashed #000; vertical-align: middle; margin-right: 4px; }
         table.result { width: 100%; border-collapse: collapse; }
         table.result thead { display: table-header-group; }
         table.result tr { page-break-inside: avoid; }
-        table.result th, table.result td { border: 1px solid #d1d5db; padding: 3px 6px; line-height: 1.45; font-size: 11px; }
-        table.result th { background: #f3f4f6; text-align: left; font-weight: 700; }
-        table.result td.num, table.result th.num { text-align: center; width: 74px; }
-        table.result td.name { width: auto; }
-        .type { color: #6b7280; font-size: 9px; }
-        .diff-neg { background: #fee2e2; color: #991b1b; font-weight: 700; }
-        .diff-zero { color: #6b7280; }
-        .diff-pos { color: #1f2937; }
-        .summary { margin-top: 9px; padding: 7px 12px; border: 1px solid #e5e7eb; border-left: 3px solid #b91c1c; background: #fafafa; font-size: 11px; }
+        table.result th, table.result td { border: 1px solid #000; padding: 3px 6px; line-height: 1.5; }
+        table.result th { background: #ececec; text-align: left; font-weight: 700; }
+        table.result td.num, table.result th.num { text-align: center; }
+        .type { color: #444; font-size: 9px; }
+        .diff-neg { font-weight: 700; }
+        .diff-zero { color: #555; }
+        .summary { margin-top: 10px; padding: 8px 11px; border: 1px solid #000; }
         .summary-title { font-weight: 700; margin-bottom: 3px; }
         .summary-list { margin: 0; padding-left: 18px; }
-        .summary-ok { color: #065f46; }
-        .page-footer { position: fixed; bottom: 0; left: 0; right: 0; padding-top: 4px; border-top: 1px solid #e5e7eb; color: #6b7280; font-size: 9px; line-height: 1.5; }
+        .page-footer { position: fixed; bottom: 0; left: 0; right: 0; padding-top: 4px; border-top: 1px solid #999; color: #333; font-size: 9px; }
     </style>
 </head>
 <body>
-    <div class="header">
-        <h1>ผลการประเมินสมรรถนะ</h1>
-        <div class="muted">คณะวิศวกรรมศาสตร์ มหาวิทยาลัยขอนแก่น</div>
+    <div class="official-head">
+        <div class="line1">สรุปผลการประเมินสมรรถนะ แผนพัฒนารายบุคคล IDP (Individual Development Plan)</div>
+        <div class="line2">
+            ประเภท {{ $user->workline }} {{ $employmentType }} คณะวิศวกรรมศาสตร์ มหาวิทยาลัยขอนแก่น ประจำปี {{ $round->year }}
+        </div>
     </div>
+    <div class="rule"></div>
 
     <table class="meta">
         <tr>
@@ -57,7 +58,7 @@
         </tr>
         <tr>
             <td class="label">รอบประเมิน</td>
-            <td colspan="3">{{ $round->name }}</td>
+            <td colspan="3">ประจำปี {{ $round->year }}</td>
         </tr>
     </table>
 
@@ -66,56 +67,53 @@
             <img src="{{ str_replace('\\', '/', $chartPath) }}">
         </div>
         <div class="legend">
-            <span class="swatch-line"></span>ผลประเมิน
+            <span class="solid"></span>ผลประเมิน
             &nbsp;&nbsp;
-            <span class="swatch-dash"></span>ระดับคาดหวัง
+            <span class="dash"></span>ระดับคาดหวัง
         </div>
     @endif
 
-    @foreach (array_chunk($rows, 6, true) as $chunkIndex => $chunk)
-        <div @if ($chunkIndex > 0) style="page-break-before: always;" @endif>
-            <table class="result">
-                <thead>
-                    <tr>
-                        <th class="num">ลำดับ</th>
-                        <th>สมรรถนะ</th>
-                        <th class="num">ระดับคาดหวัง</th>
-                        <th class="num">ผลประเมิน</th>
-                        <th class="num">ส่วนต่าง</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    @foreach ($chunk as $index => $row)
-                        @php
-                            $diff = ($row['actual'] !== null && $row['expected'] !== null)
-                                ? (float) $row['actual'] - (float) $row['expected']
-                                : null;
-                            $diffClass = $diff === null ? '' : ($diff < 0 ? 'diff-neg' : ($diff == 0.0 ? 'diff-zero' : 'diff-pos'));
-                        @endphp
-                        <tr>
-                            <td class="num">{{ $index + 1 }}</td>
-                            <td class="name">
-                                {{ $row['name'] }}
-                                <div class="type">{{ $row['code'] }} · {{ $row['type'] }}</div>
-                            </td>
-                            <td class="num">{{ $row['expected'] !== null ? number_format((float) $row['expected'], 2) : '-' }}</td>
-                            <td class="num">{{ $row['actual'] !== null ? number_format((float) $row['actual'], 2) : '-' }}</td>
-                            <td class="num {{ $diffClass }}">
-                                @if ($diff !== null)
-                                    {{ number_format($diff, 2) }}
-                                @else
-                                    -
-                                @endif
-                            </td>
-                        </tr>
-                    @endforeach
-                </tbody>
-            </table>
-        </div>
-    @endforeach
+    <table class="result">
+        <thead>
+            <tr>
+                <th class="num">ลำดับ</th>
+                <th>สมรรถนะ</th>
+                <th class="num">ระดับคาดหวัง</th>
+                <th class="num">ผลประเมิน</th>
+                <th class="num">ส่วนต่าง</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach ($rows as $index => $row)
+                @php
+                    $diff = ($row['actual'] !== null && $row['expected'] !== null)
+                        ? (float) $row['actual'] - (float) $row['expected']
+                        : null;
+                    $diffClass = $diff === null ? '' : ($diff < 0 ? 'diff-neg' : ($diff == 0.0 ? 'diff-zero' : ''));
+                @endphp
+                <tr>
+                    <td class="num">{{ $index + 1 }}</td>
+                    <td>
+                        {{ $row['name'] }}
+                        <div class="type">{{ $row['code'] }} · {{ $row['type'] }}</div>
+                    </td>
+                    <td class="num">{{ $row['expected'] !== null ? number_format((float) $row['expected'], 2) : '-' }}</td>
+                    <td class="num">{{ $row['actual'] !== null ? number_format((float) $row['actual'], 2) : '-' }}</td>
+                    <td class="num {{ $diffClass }}">
+                        @if ($diff !== null)
+                            {{ number_format($diff, 2) }}
+                        @else
+                            -
+                        @endif
+                    </td>
+                </tr>
+            @endforeach
+        </tbody>
+    </table>
+
     <div class="summary">
         @if (($summary['belowCount'] ?? 0) === 0)
-            <div class="summary-title summary-ok">ผ่านทุกข้อตามเกณฑ์ที่กำหนด</div>
+            <div class="summary-title">ผ่านทุกข้อตามเกณฑ์ที่กำหนด</div>
         @else
             <div class="summary-title">ต่ำกว่าเกณฑ์ {{ $summary['belowCount'] }} จาก {{ $summary['total'] }} ข้อ</div>
             <div>

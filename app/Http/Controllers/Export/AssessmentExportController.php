@@ -154,6 +154,14 @@ class AssessmentExportController extends Controller
             );
         }
 
+        if ($chartPath !== null) {
+            $this->grayscalePng($chartPath);
+        }
+
+        $employmentType = $user->employment_type_id
+            ? DB::table('employment_types')->where('id', $user->employment_type_id)->value('name_th')
+            : null;
+        $employmentType = $employmentType ?: ($user->sso_position_type_name ?: '');
         $below = [];
         foreach ($rows as $row) {
             if ($row['actual'] === null || $row['expected'] === null) {
@@ -183,6 +191,7 @@ class AssessmentExportController extends Controller
             'average' => $actualValues === [] ? null : array_sum($actualValues) / count($actualValues),
             'exportedAt' => now(),
             'chartPath' => $chartPath,
+            'employmentType' => $employmentType,
             'summary' => $summary,
         ]);
     }
@@ -318,6 +327,7 @@ class AssessmentExportController extends Controller
             'worstOverflow' => $worstOverflow,
             'allEqual' => $allEqual,
             'chartPath' => $chartPath,
+            'employmentType' => $employmentType,
             'chartType' => $chartType,
             'exportedAt' => now(),
         ])->download($this->export->filename('ผลการประเมินสรุปรวม_'.$unitLabel, $round, 'pdf'));
@@ -345,6 +355,22 @@ class AssessmentExportController extends Controller
         return $values === [] ? null : array_sum($values) / count($values);
     }
 
+    private function grayscalePng(string $path): void
+    {
+        if (! is_file($path)) {
+            return;
+        }
+
+        $image = @imagecreatefrompng($path);
+        if ($image === false) {
+            return;
+        }
+
+        imagefilter($image, IMG_FILTER_GRAYSCALE);
+        imagefilter($image, IMG_FILTER_CONTRAST, -45);
+        imagepng($image, $path);
+        imagedestroy($image);
+    }
     private function makePdf(string $view, array $data): \Barryvdh\DomPDF\PDF
     {
         $pdf = Pdf::loadView($view, $data)->setPaper('a4')->setOption('defaultFont', 'Sarabun');
