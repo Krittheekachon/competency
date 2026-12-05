@@ -28,6 +28,9 @@
         .type { color: #444; font-size: 9px; }
         .diff-neg { font-weight: 700; }
         .diff-zero { color: #555; }
+        .status { display: inline-block; padding: 1px 7px; border: 1px solid #000; border-radius: 3px; font-size: 10px; font-weight: 700; line-height: 1.5; }
+        .status.ok { background: #fff; color: #000; }
+        .status.dev { background: #000; color: #fff; }
         .summary { margin-top: 10px; padding: 8px 11px; border: 1px solid #000; }
         .summary-title { font-weight: 700; margin-bottom: 3px; }
         .summary-list { margin: 0; padding-left: 18px; }
@@ -80,7 +83,8 @@
                 <th>สมรรถนะ</th>
                 <th class="num">ระดับคาดหวัง</th>
                 <th class="num">ผลประเมิน</th>
-                <th class="num">ส่วนต่าง</th>
+                <th class="num">ส่วนต่าง (Gap)</th>
+                <th class="num">สถานะ</th>
             </tr>
         </thead>
         <tbody>
@@ -90,6 +94,7 @@
                         ? (float) $row['actual'] - (float) $row['expected']
                         : null;
                     $diffClass = $diff === null ? '' : ($diff < 0 ? 'diff-neg' : ($diff == 0.0 ? 'diff-zero' : ''));
+                    $status = $diff === null ? null : ($diff < 0 ? 'ต้องพัฒนา' : 'ผ่านเกณฑ์');
                 @endphp
                 <tr>
                     <td class="num">{{ $index + 1 }}</td>
@@ -102,6 +107,13 @@
                     <td class="num {{ $diffClass }}">
                         @if ($diff !== null)
                             {{ number_format($diff, 2) }}
+                        @else
+                            -
+                        @endif
+                    </td>
+                    <td class="num">
+                        @if ($status !== null)
+                            <span class="status {{ $diff < 0 ? 'dev' : 'ok' }}">{{ $status }}</span>
                         @else
                             -
                         @endif
