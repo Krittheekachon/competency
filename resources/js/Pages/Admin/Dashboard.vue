@@ -1522,7 +1522,7 @@ const resetUserForm = (data = null) => {
         unit: initialIsSupportWorkline && initialSupportJobIsValid && initialSupportUnitIsValid ? initialSupportUnit : '',
         p: initialIsSupportWorkline && !initialSupportJobIsValid ? '' : data?.p || '',
         l: initialIsSupportWorkline && !initialSupportJobIsValid ? '' : data?.l || '',
-        employment_type_id: data?.employment_type_id || '',
+        employment_type_id: data?.employmentTypeId || data?.employment_type_id || '',
         r: initialRole,
         reviewer_template_id: data?.reviewer_template_id || '',
         idp_reviewer_template_id: data?.idp_reviewer_template_id || '',
