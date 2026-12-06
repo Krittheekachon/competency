@@ -22,6 +22,7 @@ class AssessmentExportController extends Controller
 
     /** Excel: supervisor and employee score sheets for one round. */
     /** Excel: one sheet per organisational level below the selected export scope. */
+    /** Excel: academic/management use the academic template; support splits by งาน. */
     public function excel(Request $request): StreamedResponse
     {
         $roundId = (int) $request->query('round');
@@ -46,10 +47,18 @@ class AssessmentExportController extends Controller
         $spreadsheet = new Spreadsheet();
         $first = true;
 
-        foreach ($this->excelGroups($people, $scope) as $label => $groupPeople) {
+        foreach ($this->excelSheets($people) as $sheetData) {
             $sheet = $first ? $spreadsheet->getActiveSheet() : $spreadsheet->createSheet();
             $first = false;
-            $this->fillGroupSheet($sheet, $this->excelSheetTitle($label, $spreadsheet), $label, $round, $competencies, $groupPeople, $scores);
+            $this->fillScoreSheet(
+                $sheet,
+                $this->excelSheetTitle($sheetData['title'], $spreadsheet),
+                $sheetData['kind'],
+                $round,
+                $competencies,
+                $sheetData['people'],
+                $scores
+            );
         }
 
         $spreadsheet->setActiveSheetIndex(0);
@@ -60,31 +69,38 @@ class AssessmentExportController extends Controller
         }, $filename, ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']);
     }
 
-    /** @return array<string, array<int, array>> group label => people */
-    private function excelGroups(array $people, string $scope): array
+    /** @return array<int, array{title:string, kind:string, people:array}> */
+    private function excelSheets(array $people): array
     {
-        $field = match ($scope) {
-            'all' => 'workline',
-            'workline' => 'division',
-            'division' => 'work',
-            'work' => 'unit',
-            default => null,
-        };
+        $management = [];
+        $academic = [];
+        $support = [];
 
-        if ($field === null) {
-            return ['ผลการประเมิน' => $people];
-        }
-
-        $groups = [];
         foreach ($people as $person) {
-            $label = trim((string) ($person['organization'][$field] ?? ''));
-            $label = $label !== '' ? $label : 'ไม่ระบุสังกัด';
-            $groups[$label][] = $person;
+            $workline = trim((string) ($person['organization']['workline'] ?? ''));
+            if ($workline === 'สายบริหาร' || $workline === 'สายวิชาการ') {
+                $workline === 'สายบริหาร' ? $management[] = $person : $academic[] = $person;
+                continue;
+            }
+
+            $work = trim((string) ($person['organization']['work'] ?? ''));
+            $work = $work !== '' ? $work : (trim((string) ($person['organization']['unit'] ?? '')) ?: 'ไม่ระบุงาน');
+            $support[$work][] = $person;
         }
 
-        ksort($groups);
+        $sheets = [];
+        if ($management !== []) {
+            $sheets[] = ['title' => 'คะแนนระดับผู้บริหาร', 'kind' => 'executive', 'people' => $management];
+        }
+        if ($academic !== []) {
+            $sheets[] = ['title' => 'คะแนนระดับอาจารย์', 'kind' => 'academic', 'people' => $academic];
+        }
+        ksort($support);
+        foreach ($support as $work => $group) {
+            $sheets[] = ['title' => $work, 'kind' => 'support', 'people' => $group];
+        }
 
-        return $groups;
+        return $sheets;
     }
 
     private function excelSheetTitle(string $label, Spreadsheet $spreadsheet): string
@@ -609,58 +625,71 @@ class AssessmentExportController extends Controller
             ->values()->all();
     }
 
-    private function fillGroupSheet($sheet, string $title, string $groupLabel, object $round, array $competencies, array $people, array $scores): void
+    private function fillScoreSheet($sheet, string $title, string $kind, object $round, array $competencies, array $people, array $scores): void
     {
         $sheet->setTitle($title);
-        $lastColumn = 8 + count($competencies);
+        $competencyStart = $kind === 'support' ? 9 : 7;
+        $lastColumn = $competencyStart - 1 + count($competencies);
 
-        $sheet->mergeCells([1, 1, $lastColumn, 1]);
-        $sheet->setCellValue([1, 1], 'ผลการประเมินสมรรถนะ – '.$groupLabel.' ('.$round->name.')');
+        $sheet->mergeCells([1, 1, max($lastColumn, 2), 1]);
+        $sheet->setCellValue([1, 1], 'ข้อมูลการประเมินแผนการพัฒนารายบุคคล IDP ('.$round->name.')');
         $sheet->getStyle([1, 1])->getFont()->setBold(true)->setSize(14);
 
         $assessed = count(array_filter($people, fn (array $person): bool => array_filter(
             $scores[(int) $person['user']->id] ?? [],
             fn ($value): bool => (float) $value > 0
         ) !== []));
-        $sheet->mergeCells([1, 2, $lastColumn, 2]);
+        $sheet->mergeCells([1, 2, max($lastColumn, 2), 2]);
         $sheet->setCellValue([1, 2], 'จำนวน '.count($people).' คน · ประเมินแล้ว '.$assessed.' คน');
 
-        $headers = ['ลำดับ', 'ชื่อ-นามสกุล', 'ตำแหน่ง', 'ระดับ', 'สายงาน', 'ฝ่าย/ภาควิชา', 'งาน', 'หน่วย'];
-        foreach ($headers as $index => $header) {
+        $baseHeaders = ['ลำดับ', 'ตำแหน่งบริหาร', 'ชื่อ-นามสกุล', 'ชื่อตำแหน่งงาน', 'ประเภทตำแหน่ง', 'ระดับ (แท่ง)'];
+        if ($kind === 'support') {
+            $baseHeaders[] = 'สังกัดงาน';
+            $baseHeaders[] = 'สังกัดหน่วย';
+        }
+
+        foreach ($baseHeaders as $index => $header) {
             $sheet->setCellValue([$index + 1, 3], $header);
         }
 
-        $column = 9;
-        foreach ($competencies as $competency) {
-            $sheet->setCellValue([$column, 3], $competency['code']."\n".$competency['name']);
-            $sheet->getColumnDimensionByColumn($column)->setWidth(18);
+        $column = $competencyStart;
+        foreach ($competencies as $index => $competency) {
+            $sheet->setCellValue([$column, 3], '(' . ($index + 1) . ') ' . $competency['name']);
+            $sheet->getColumnDimensionByColumn($column)->setWidth(17);
             $column++;
         }
 
-        $sheet->getStyle([1, 3, $lastColumn, 3])->getFont()->setBold(true);
-        $sheet->getStyle([1, 3, $lastColumn, 3])->getFill()
+        $sheet->getStyle([1, 3, max($lastColumn, 1), 3])->getFont()->setBold(true);
+        $sheet->getStyle([1, 3, max($lastColumn, 1), 3])->getFill()
             ->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('EDEDED');
-        $sheet->getStyle([1, 3, $lastColumn, 3])->getAlignment()
+        $sheet->getStyle([1, 3, max($lastColumn, 1), 3])->getAlignment()
             ->setHorizontal(Alignment::HORIZONTAL_CENTER)
             ->setVertical(Alignment::VERTICAL_CENTER)
             ->setWrapText(true);
-        $sheet->getRowDimension(3)->setRowHeight(38);
+        $sheet->getRowDimension(3)->setRowHeight(42);
+
+        $employmentTypes = \Illuminate\Support\Facades\DB::table('employment_types')->pluck('name_th', 'id');
+        $roleKeys = \Illuminate\Support\Facades\DB::table('roles')->pluck('key', 'id');
 
         $row = 4;
         foreach ($people as $index => $person) {
             $user = $person['user'];
             $organization = $person['organization'];
+            $roleKey = $roleKeys[$user->role_id] ?? '';
 
             $sheet->setCellValue([1, $row], $index + 1);
-            $sheet->setCellValue([2, $row], trim(($user->title ?: '').$user->name));
-            $sheet->setCellValue([3, $row], $user->position);
-            $sheet->setCellValue([4, $row], $user->level);
-            $sheet->setCellValue([5, $row], $organization['workline'] ?? '');
-            $sheet->setCellValue([6, $row], $organization['division'] ?? '');
-            $sheet->setCellValue([7, $row], $organization['work'] ?? '');
-            $sheet->setCellValue([8, $row], $organization['unit'] ?? '');
+            $sheet->setCellValue([2, $row], in_array($roleKey, ['dept_head', 'supervisor'], true) ? $user->position : '');
+            $sheet->setCellValue([3, $row], trim(($user->title ?: '').$user->name));
+            $sheet->setCellValue([4, $row], $user->position);
+            $sheet->setCellValue([5, $row], $employmentTypes[$user->employment_type_id] ?? '');
+            $sheet->setCellValue([6, $row], $user->level);
 
-            $column = 9;
+            if ($kind === 'support') {
+                $sheet->setCellValue([7, $row], $organization['work'] ?? '');
+                $sheet->setCellValue([8, $row], $organization['unit'] ?? '');
+            }
+
+            $column = $competencyStart;
             foreach ($competencies as $competency) {
                 $value = $scores[(int) $user->id][$competency['id']] ?? null;
                 $cell = $sheet->getCell([$column, $row]);
@@ -673,15 +702,18 @@ class AssessmentExportController extends Controller
         }
 
         $lastRow = max(4, $row - 1);
-        $sheet->getStyle([1, 4, $lastColumn, $lastRow])
+        $sheet->getStyle([1, 4, max($lastColumn, 1), $lastRow])
             ->getBorders()->getAllBorders()->setBorderStyle(Border::BORDER_THIN);
 
-        $lastColumnLetter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($lastColumn);
+        $lastColumnLetter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex(max($lastColumn, 1));
         $sheet->setAutoFilter('A3:'.$lastColumnLetter.$lastRow);
-        $sheet->freezePane('I4');
+        $freezeColumn = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($competencyStart);
+        $sheet->freezePane($freezeColumn.'4');
 
-        foreach ([1 => 6, 2 => 28, 3 => 24, 4 => 18, 5 => 16, 6 => 22, 7 => 22, 8 => 22] as $columnIndex => $width) {
-            $sheet->getColumnDimensionByColumn($columnIndex)->setWidth($width);
+        foreach ([1 => 6, 2 => 24, 3 => 26, 4 => 24, 5 => 18, 6 => 18, 7 => 22, 8 => 22] as $columnIndex => $width) {
+            if ($columnIndex <= $lastColumn) {
+                $sheet->getColumnDimensionByColumn($columnIndex)->setWidth($width);
+            }
         }
     }
 }
