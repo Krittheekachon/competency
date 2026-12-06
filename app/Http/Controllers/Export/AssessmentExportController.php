@@ -423,6 +423,7 @@ class AssessmentExportController extends Controller
             $used[$key] = true;
 
             $zip->addFile($key, $this->pdfRenderer->content($this->pdfForPerson($round, $person)));
+            gc_collect_cycles();
         }
 
         $zip->finish();
