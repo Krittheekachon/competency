@@ -81,47 +81,22 @@ class AssessmentExportController extends Controller
             $workline = trim((string) ($person['organization']['workline'] ?? ''));
             if ($workline === 'สายบริหาร') {
                 $management[] = $person;
-                continue;
-            }
-            if ($workline === 'สายวิชาการ') {
+            } elseif ($workline === 'สายวิชาการ') {
                 $academic[] = $person;
-                continue;
+            } else {
+                $support[] = $person;
             }
-            $support[] = $person;
         }
 
         $sheets = [];
-
         if ($management !== []) {
             $sheets[] = ['title' => 'คะแนนระดับผู้บริหาร', 'kind' => 'executive', 'people' => $management];
         }
-
         if ($academic !== []) {
             $sheets[] = ['title' => 'อาจารย์ (รวม)', 'kind' => 'academic', 'people' => $academic];
-            $groups = [];
-            foreach ($academic as $person) {
-                $division = trim((string) ($person['organization']['division'] ?? '')) ?: 'ไม่ระบุภาควิชา';
-                $groups[$division][] = $person;
-            }
-            ksort($groups);
-            foreach ($groups as $division => $group) {
-                $sheets[] = ['title' => $division, 'kind' => 'academic', 'people' => $group];
-            }
         }
-
         if ($support !== []) {
             $sheets[] = ['title' => 'สนับสนุน (รวม)', 'kind' => 'support', 'people' => $support];
-            $groups = [];
-            foreach ($support as $person) {
-                $unit = trim((string) ($person['organization']['unit'] ?? ''));
-                $work = trim((string) ($person['organization']['work'] ?? ''));
-                $label = $unit !== '' ? $unit : ($work !== '' ? $work : 'ไม่ระบุหน่วยงาน');
-                $groups[$label][] = $person;
-            }
-            ksort($groups);
-            foreach ($groups as $label => $group) {
-                $sheets[] = ['title' => $label, 'kind' => 'support', 'people' => $group];
-            }
         }
 
         return $sheets;
@@ -653,9 +628,11 @@ class AssessmentExportController extends Controller
     {
         $sheet->setTitle($title);
 
-        $baseHeaders = $kind === 'support'
-            ? ['ลำดับ', 'ชื่อ-นามสกุล', 'ชื่อตำแหน่งงาน', 'ประเภทตำแหน่ง', 'ระดับ (แท่ง)', 'สังกัดงาน', 'สังกัดหน่วย']
-            : ['ลำดับ', 'ชื่อ-นามสกุล', 'ชื่อตำแหน่งงาน', 'ประเภทตำแหน่ง', 'ระดับ (แท่ง)'];
+        $baseHeaders = match ($kind) {
+            'support' => ['ลำดับ', 'ชื่อ-นามสกุล', 'ชื่อตำแหน่งงาน', 'ประเภทตำแหน่ง', 'ระดับ (แท่ง)', 'สังกัดงาน', 'สังกัดหน่วย'],
+            'academic' => ['ลำดับ', 'ชื่อ-นามสกุล', 'ชื่อตำแหน่งงาน', 'ประเภทตำแหน่ง', 'ระดับ (แท่ง)', 'ภาควิชา'],
+            default => ['ลำดับ', 'ชื่อ-นามสกุล', 'ชื่อตำแหน่งงาน', 'ประเภทตำแหน่ง', 'ระดับ (แท่ง)'],
+        };
 
         // Only the competencies this group was actually assessed on (keeps sheets dense).
         $competencies = array_values(array_filter($competencies, function (array $competency) use ($people, $scores): bool {
@@ -765,6 +742,8 @@ class AssessmentExportController extends Controller
             if ($kind === 'support') {
                 $values[] = $organization['work'] ?? '';
                 $values[] = $organization['unit'] ?? '';
+            } elseif ($kind === 'academic') {
+                $values[] = $organization['division'] ?? '';
             }
 
             foreach ($values as $offset => $value) {
