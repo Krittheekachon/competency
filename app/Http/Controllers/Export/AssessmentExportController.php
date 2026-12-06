@@ -21,6 +21,7 @@ class AssessmentExportController extends Controller
     public function __construct(private AssessmentExportService $export, private \App\Services\Export\PdfRenderer $pdfRenderer) {}
 
     /** Excel: supervisor and employee score sheets for one round. */
+    /** Excel: one sheet per organisational level below the selected export scope. */
     public function excel(Request $request): StreamedResponse
     {
         $roundId = (int) $request->query('round');
@@ -40,13 +41,16 @@ class AssessmentExportController extends Controller
         $competencyIds = collect($scores)->flatMap(fn (array $rows): array => array_keys($rows))->unique()->values()->all();
         $competencies = $this->export->competencies($roundId, $competencyIds);
         $people = $this->export->people($roundId, $userIds);
+        abort_if($people === [], 404);
 
         $spreadsheet = new Spreadsheet();
-        $supervisors = array_values(array_filter($people, fn (array $row): bool => in_array($row['role'], ['dept_head', 'supervisor'], true)));
-        $employees = array_values(array_filter($people, fn (array $row): bool => ! in_array($row['role'], ['dept_head', 'supervisor'], true)));
+        $first = true;
 
-        $this->fillSheet($spreadsheet->getActiveSheet(), 'คะแนนระดับหัวหน้างาน', $round, $competencies, $supervisors, $scores);
-        $this->fillSheet($spreadsheet->createSheet(), 'คะแนนระดับพนักงาน', $round, $competencies, $employees, $scores);
+        foreach ($this->excelGroups($people, $scope) as $label => $groupPeople) {
+            $sheet = $first ? $spreadsheet->getActiveSheet() : $spreadsheet->createSheet();
+            $first = false;
+            $this->fillGroupSheet($sheet, $this->excelSheetTitle($label, $spreadsheet), $label, $round, $competencies, $groupPeople, $scores);
+        }
 
         $spreadsheet->setActiveSheetIndex(0);
         $filename = $this->export->filename('คะแนนบุคลากร', $round, 'xlsx');
@@ -54,6 +58,53 @@ class AssessmentExportController extends Controller
         return response()->streamDownload(function () use ($spreadsheet): void {
             (new Xlsx($spreadsheet))->save('php://output');
         }, $filename, ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']);
+    }
+
+    /** @return array<string, array<int, array>> group label => people */
+    private function excelGroups(array $people, string $scope): array
+    {
+        $field = match ($scope) {
+            'all' => 'workline',
+            'workline' => 'division',
+            'division' => 'work',
+            'work' => 'unit',
+            default => null,
+        };
+
+        if ($field === null) {
+            return ['ผลการประเมิน' => $people];
+        }
+
+        $groups = [];
+        foreach ($people as $person) {
+            $label = trim((string) ($person['organization'][$field] ?? ''));
+            $label = $label !== '' ? $label : 'ไม่ระบุสังกัด';
+            $groups[$label][] = $person;
+        }
+
+        ksort($groups);
+
+        return $groups;
+    }
+
+    private function excelSheetTitle(string $label, Spreadsheet $spreadsheet): string
+    {
+        $title = preg_replace('/[\\\\\\/\\?\\*\\[\\]:]+/u', ' ', $label) ?? $label;
+        $title = trim(mb_substr($title, 0, 28)) ?: 'ผลการประเมิน';
+
+        $existing = [];
+        foreach ($spreadsheet->getAllSheets() as $sheet) {
+            $existing[] = $sheet->getTitle();
+        }
+
+        $candidate = $title;
+        $index = 2;
+        while (in_array($candidate, $existing, true)) {
+            $candidate = mb_substr($title, 0, 26).' '.$index;
+            $index++;
+        }
+
+        return $candidate;
     }
 
     /** PDF: one person, a selection, or a whole scope (zip when more than one). */
@@ -86,7 +137,13 @@ class AssessmentExportController extends Controller
             return $this->pdfRenderer->download($this->pdfForPerson($round, $person), $this->export->filename($person['user']->name, $round, 'pdf'));
         }
 
-        return $this->zipOfPeople($round, $people, $scope);
+        $archiveLabel = match ($scope) {
+            'all' => 'ทั้งคณะ',
+            'user' => 'บุคลากรที่เลือก',
+            default => implode(', ', array_map('strval', $ids)),
+        };
+
+        return $this->zipOfPeople($round, $people, $scope, $archiveLabel);
     }
 
     /** Employee export: the signed-in user's own self assessment. */
@@ -397,11 +454,17 @@ class AssessmentExportController extends Controller
         );
     }
 
-    private function zipOfPeople(object $round, array $people, string $scope = 'all'): BinaryFileResponse
+    private function zipOfPeople(object $round, array $people, string $scope, string $archiveLabel): BinaryFileResponse
     {
-        $path = tempnam(sys_get_temp_dir(), 'assessment-export-').'.zip';
-        $handle = fopen($path, 'wb');
-        $zip = new \ZipStream\ZipStream(outputStream: $handle, defaultEnableZeroHeader: true, sendHttpHeaders: false);
+        $path = tempnam(sys_get_temp_dir(), 'assessment-export-');
+        if ($path === false) {
+            throw new \RuntimeException('Cannot create temporary assessment archive.');
+        }
+        $zip = new \ZipArchive();
+        if ($zip->open($path, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) !== true) {
+            @unlink($path);
+            throw new \RuntimeException('Cannot open temporary assessment archive.');
+        }
 
         $dropLevels = match ($scope) {
             'workline' => 1,
@@ -411,35 +474,74 @@ class AssessmentExportController extends Controller
             default => 0,
         };
         $used = [];
+        $directories = [];
 
-        foreach ($people as $person) {
-            $folder = $this->zipFolder($person['organization'] ?? [], $dropLevels);
-            $filename = $this->export->filename($person['user']->name, $round, 'pdf');
-            $key = ltrim($folder.'/'.$filename, '/');
-            if (isset($used[$key])) {
-                $filename = preg_replace('/\.pdf$/u', '_'.$person['user']->id.'.pdf', $filename);
+        try {
+            foreach ($people as $person) {
+                $folder = $this->zipFolder($person['organization'] ?? [], $dropLevels);
+                $directory = '';
+                foreach (array_filter(explode('/', $folder)) as $segment) {
+                    $directory .= $segment.'/';
+                    if (! isset($directories[$directory])) {
+                        if (! $zip->addEmptyDir($directory, \ZipArchive::FL_ENC_UTF_8)) {
+                            throw new \RuntimeException('Cannot add assessment archive directory.');
+                        }
+                        $directories[$directory] = true;
+                    }
+                }
+                // Explorer's ZIP reader rejects long UTF-8 entry paths even when
+                // the number of Thai characters is below the Windows path limit.
+                // Round/scope are already in the archive name; keep entries short.
+                $suffix = '_'.$person['user']->id.'.pdf';
+                $name = preg_replace('/[\\\\\/:*?"<>|\x00-\x1F]+/u', '', $person['user']->name) ?: 'person';
+                $budget = 240 - ($folder === '' ? 0 : strlen($folder) + 1) - strlen($suffix);
+                $filename = rtrim(mb_strcut($name, 0, $budget, 'UTF-8'), ' .').$suffix;
                 $key = ltrim($folder.'/'.$filename, '/');
-            }
-            $used[$key] = true;
+                if (isset($used[$key])) {
+                    $filename = preg_replace('/\.pdf$/u', '_'.$person['user']->id.'.pdf', $filename);
+                    $key = ltrim($folder.'/'.$filename, '/');
+                }
+                $used[$key] = true;
 
-            $zip->addFile($key, $this->pdfRenderer->content($this->pdfForPerson($round, $person)));
-            gc_collect_cycles();
+                if (! $zip->addFromString($key, $this->pdfRenderer->content($this->pdfForPerson($round, $person)), \ZipArchive::FL_ENC_UTF_8)) {
+                    throw new \RuntimeException('Cannot add assessment PDF to archive.');
+                }
+                gc_collect_cycles();
+            }
+
+            if (! $zip->close()) {
+                throw new \RuntimeException('Cannot finish assessment archive.');
+            }
+        } catch (\Throwable $exception) {
+            unset($zip);
+            @unlink($path);
+            throw $exception;
+        }
+        clearstatcache(true, $path);
+
+        $check = new \ZipArchive();
+        if ($check->open($path, \ZipArchive::CHECKCONS) !== true) {
+            @unlink($path);
+            throw new \RuntimeException('Assessment archive failed integrity check.');
+        }
+        $complete = $check->numFiles === count($people) + count($directories);
+        $check->close();
+        if (! $complete) {
+            @unlink($path);
+            throw new \RuntimeException('Assessment archive contains missing PDFs.');
         }
 
-        $zip->finish();
-        fclose($handle);
-
-        return response()->download($path, $this->export->filename('ทั้งคณะ', $round, 'zip'))
+        return response()->download($path, $this->export->filename($archiveLabel, $round, 'zip'), ['Content-Type' => 'application/zip'])
             ->deleteFileAfterSend(true);
     }
 
-    /** Folder path inside the ZIP: support keeps ฝ่าย > งาน > หน่วย, academic keeps ภาควิชา, management stays flat. */
+    /** Folder path inside the ZIP: support keeps ฝ่าย > งาน > หน่วย, academic keeps ภาควิชา, management uses its workline folder. */
     private function zipFolder(array $organization, int $dropLevels): string
     {
         $workline = trim((string) ($organization['workline'] ?? ''));
 
         $segments = match ($workline) {
-            'สายบริหาร' => [],
+            'สายบริหาร' => [$workline],
             'สายวิชาการ' => [$workline, $organization['division'] ?? ''],
             default => [
                 $workline,
@@ -454,7 +556,17 @@ class AssessmentExportController extends Controller
             $segments
         ), fn (string $segment): bool => $segment !== ''));
 
-        return implode('/', array_slice($segments, $dropLevels));
+        $segments = array_slice($segments, $dropLevels);
+        $folder = implode('/', $segments);
+        // Preserve readable organization names. Reserve room for a short PDF
+        // filename rather than encoding/truncating the organization hierarchy.
+        if (strlen($folder) > 210) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'scope' => 'ชื่อโฟลเดอร์หน่วยงานยาวเกินขีดจำกัด ZIP ของ Windows กรุณาส่งออกระดับฝ่าย งาน หรือหน่วย',
+            ]);
+        }
+
+        return $folder;
     }
 
     /** @param array<int, int> $ids */
@@ -469,8 +581,14 @@ class AssessmentExportController extends Controller
     }
     private function resolveUserIds(int $roundId, string $scope, array $ids): array
     {
+        abort_unless(in_array($scope, ['all', 'workline', 'division', 'work', 'unit', 'user'], true), 422);
         if ($scope === 'all') {
             return array_map(fn (array $row): int => (int) $row['user']->id, $this->export->people($roundId));
+        }
+
+        // An empty selection must never reach people(), where [] means the whole round.
+        if ($ids === []) {
+            return [];
         }
 
         if (in_array($scope, ['workline', 'division', 'work', 'unit'], true)) {
@@ -485,62 +603,85 @@ class AssessmentExportController extends Controller
             ->filter(function (array $row) use ($ids, $scope): bool {
                 $value = $row['organization'][$scope] ?? '';
 
-                return $ids === [] || in_array($value, $ids, true);
+                return in_array($value, $ids, true);
             })
             ->map(fn (array $row): int => (int) $row['user']->id)
             ->values()->all();
     }
 
-    private function fillSheet($sheet, string $title, object $round, array $competencies, array $people, array $scores): void
+    private function fillGroupSheet($sheet, string $title, string $groupLabel, object $round, array $competencies, array $people, array $scores): void
     {
         $sheet->setTitle($title);
-        $sheet->mergeCells('A1:'.chr(65 + min(5 + count($competencies), 25)).'1');
-        $sheet->setCellValue('A1', 'ข้อมูลการประเมินแผนการพัฒนารายบุคคล IDP ('.$round->name.')');
-        $sheet->getStyle('A1')->getFont()->setBold(true)->setSize(14);
+        $lastColumn = 8 + count($competencies);
 
-        $headers = ['ลำดับ', 'ชื่อ-นามสกุล', 'ชื่อตำแหน่งงาน', 'ระดับ (แท่ง)', 'ฝ่ายงาน', 'งาน/หน่วย'];
-        $column = 7;
+        $sheet->mergeCells([1, 1, $lastColumn, 1]);
+        $sheet->setCellValue([1, 1], 'ผลการประเมินสมรรถนะ – '.$groupLabel.' ('.$round->name.')');
+        $sheet->getStyle([1, 1])->getFont()->setBold(true)->setSize(14);
 
-        foreach ($competencies as $index => $competency) {
-            $sheet->setCellValue([$column, 2], $competency['type']);
-            $sheet->setCellValue([$column, 3], ($index + 1).'. '.$competency['name']);
-            $sheet->getColumnDimensionByColumn($column)->setWidth(18);
-            $column++;
-        }
+        $assessed = count(array_filter($people, fn (array $person): bool => array_filter(
+            $scores[(int) $person['user']->id] ?? [],
+            fn ($value): bool => (float) $value > 0
+        ) !== []));
+        $sheet->mergeCells([1, 2, $lastColumn, 2]);
+        $sheet->setCellValue([1, 2], 'จำนวน '.count($people).' คน · ประเมินแล้ว '.$assessed.' คน');
 
+        $headers = ['ลำดับ', 'ชื่อ-นามสกุล', 'ตำแหน่ง', 'ระดับ', 'สายงาน', 'ฝ่าย/ภาควิชา', 'งาน', 'หน่วย'];
         foreach ($headers as $index => $header) {
             $sheet->setCellValue([$index + 1, 3], $header);
         }
 
-        $sheet->getStyle([1, 3, $column - 1, 3])->getFont()->setBold(true);
-        $sheet->getStyle([1, 3, $column - 1, 3])->getFill()
-            ->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('F2F2F2');
-        $sheet->getStyle([1, 3, $column - 1, 3])->getAlignment()
-            ->setHorizontal(Alignment::HORIZONTAL_CENTER)->setWrapText(true);
+        $column = 9;
+        foreach ($competencies as $competency) {
+            $sheet->setCellValue([$column, 3], $competency['code']."\n".$competency['name']);
+            $sheet->getColumnDimensionByColumn($column)->setWidth(18);
+            $column++;
+        }
 
-        $rowNumber = 4;
+        $sheet->getStyle([1, 3, $lastColumn, 3])->getFont()->setBold(true);
+        $sheet->getStyle([1, 3, $lastColumn, 3])->getFill()
+            ->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('EDEDED');
+        $sheet->getStyle([1, 3, $lastColumn, 3])->getAlignment()
+            ->setHorizontal(Alignment::HORIZONTAL_CENTER)
+            ->setVertical(Alignment::VERTICAL_CENTER)
+            ->setWrapText(true);
+        $sheet->getRowDimension(3)->setRowHeight(38);
 
+        $row = 4;
         foreach ($people as $index => $person) {
             $user = $person['user'];
-            $sheet->setCellValue([1, $rowNumber], $index + 1);
-            $sheet->setCellValue([2, $rowNumber], trim(($user->title ?: '').$user->name));
-            $sheet->setCellValue([3, $rowNumber], $user->position);
-            $sheet->setCellValue([4, $rowNumber], $user->level);
-            $sheet->setCellValue([5, $rowNumber], $person['organization']['division']);
-            $sheet->setCellValue([6, $rowNumber], trim(($person['organization']['work'] ?? '').' '.($person['organization']['unit'] ?? '')));
+            $organization = $person['organization'];
 
-            $column = 7;
+            $sheet->setCellValue([1, $row], $index + 1);
+            $sheet->setCellValue([2, $row], trim(($user->title ?: '').$user->name));
+            $sheet->setCellValue([3, $row], $user->position);
+            $sheet->setCellValue([4, $row], $user->level);
+            $sheet->setCellValue([5, $row], $organization['workline'] ?? '');
+            $sheet->setCellValue([6, $row], $organization['division'] ?? '');
+            $sheet->setCellValue([7, $row], $organization['work'] ?? '');
+            $sheet->setCellValue([8, $row], $organization['unit'] ?? '');
+
+            $column = 9;
             foreach ($competencies as $competency) {
                 $value = $scores[(int) $user->id][$competency['id']] ?? null;
-                $sheet->setCellValue([$column, $rowNumber], $value);
+                $cell = $sheet->getCell([$column, $row]);
+                $cell->setValue($value);
+                $cell->getStyle()->getNumberFormat()->setFormatCode('0.00');
                 $column++;
             }
 
-            $rowNumber++;
+            $row++;
         }
 
-        $sheet->getStyle([1, 4, $column - 1, max(4, $rowNumber - 1)])
+        $lastRow = max(4, $row - 1);
+        $sheet->getStyle([1, 4, $lastColumn, $lastRow])
             ->getBorders()->getAllBorders()->setBorderStyle(Border::BORDER_THIN);
-        $sheet->freezePane('G4');
+
+        $lastColumnLetter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($lastColumn);
+        $sheet->setAutoFilter('A3:'.$lastColumnLetter.$lastRow);
+        $sheet->freezePane('I4');
+
+        foreach ([1 => 6, 2 => 28, 3 => 24, 4 => 18, 5 => 16, 6 => 22, 7 => 22, 8 => 22] as $columnIndex => $width) {
+            $sheet->getColumnDimensionByColumn($columnIndex)->setWidth($width);
+        }
     }
 }
