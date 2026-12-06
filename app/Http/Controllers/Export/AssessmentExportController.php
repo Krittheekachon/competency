@@ -661,9 +661,12 @@ class AssessmentExportController extends Controller
         $this->paintBand($sheet, 1, 2, $baseCount, 'F2F2F2');
 
         $groups = ['CC' => [], 'FC' => [], 'MC' => []];
+        $columnTypes = [];
         foreach ($competencies as $index => $competency) {
             $type = in_array($competency['type'], ['FC1', 'FC2'], true) ? 'FC' : $competency['type'];
-            $groups[in_array($type, ['CC', 'FC', 'MC'], true) ? $type : 'CC'][] = $index;
+            $type = in_array($type, ['CC', 'FC', 'MC'], true) ? $type : 'CC';
+            $groups[$type][] = $index;
+            $columnTypes[$index] = $type;
         }
 
         $labels = [
@@ -714,6 +717,10 @@ class AssessmentExportController extends Controller
         $sheet->getStyle([1, 2, max($lastColumn, 1), 2])->getAlignment()
             ->setHorizontal(Alignment::HORIZONTAL_CENTER)->setVertical(Alignment::VERTICAL_CENTER);
         $sheet->getRowDimension(2)->setRowHeight(22);
+        foreach ($columnTypes as $index => $type) {
+            $this->paintBand($sheet, $competencyStart + $index, 3, $competencyStart + $index, $colors[$type]);
+        }
+        $this->paintBand($sheet, $summaryStart, 3, $lastColumn, 'E2EFDA');
         $sheet->getRowDimension(3)->setRowHeight(56);
 
         $employmentTypes = \Illuminate\Support\Facades\DB::table('employment_types')->pluck('name_th', 'id');
@@ -750,7 +757,7 @@ class AssessmentExportController extends Controller
                 $value = $userScores[$competency['id']] ?? null;
                 $cell = $sheet->getCell([$column, $row]);
                 $cell->setValue($value);
-                $cell->getStyle()->getNumberFormat()->setFormatCode('0.00');
+                $cell->getStyle()->getNumberFormat()->setFormatCode('0');
 
                 $expectedLevel = $expected[$competency['id']] ?? null;
                 if ($expectedLevel !== null && $value !== null && (float) $value > 0) {
@@ -769,6 +776,11 @@ class AssessmentExportController extends Controller
         }
 
         $lastRow = max(4, $row - 1);
+
+        foreach ($columnTypes as $index => $type) {
+            $this->paintBand($sheet, $competencyStart + $index, 4, $competencyStart + $index, $colors[$type], $lastRow);
+        }
+        $this->paintBand($sheet, $summaryStart, 4, $lastColumn, 'E2EFDA', $lastRow);
         $sheet->getStyle([1, 4, max($lastColumn, 1), $lastRow])
             ->getBorders()->getAllBorders()->setBorderStyle(Border::BORDER_THIN);
 
@@ -784,9 +796,9 @@ class AssessmentExportController extends Controller
         }
     }
 
-    private function paintBand($sheet, int $fromColumn, int $row, int $toColumn, string $rgb): void
+    private function paintBand($sheet, int $fromColumn, int $row, int $toColumn, string $rgb, ?int $toRow = null): void
     {
-        $sheet->getStyle([$fromColumn, $row, $toColumn, $row])->getFill()
+        $sheet->getStyle([$fromColumn, $row, $toColumn, $toRow ?? $row])->getFill()
             ->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB($rgb);
     }
 }
