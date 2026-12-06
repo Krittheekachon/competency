@@ -45,6 +45,7 @@ class AssessmentExportController extends Controller
         abort_if($people === [], 404);
 
         $spreadsheet = new Spreadsheet();
+        $spreadsheet->getDefaultStyle()->getFont()->setName('TH Sarabun New')->setSize(14);
         $first = true;
 
         foreach ($this->excelSheets($people) as $sheetData) {
@@ -674,9 +675,9 @@ class AssessmentExportController extends Controller
         // Row 1: document title
         $sheet->mergeCells([1, 1, max($lastColumn, 2), 1]);
         $sheet->setCellValue([1, 1], 'ข้อมูลการประเมินแผนการพัฒนารายบุคคล IDP (Individual Development Plan) '.$title);
-        $sheet->getStyle([1, 1])->getFont()->setBold(true)->setSize(14);
+        $sheet->getStyle([1, 1])->getFont()->setName('TH Sarabun New')->setBold(true)->setSize(18);
         $sheet->getStyle([1, 1])->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
-        $sheet->getRowDimension(1)->setRowHeight(26);
+        $sheet->getRowDimension(1)->setRowHeight(32);
 
         // Row 2: group headers (detail / per competency type / summary)
         $sheet->mergeCells([1, 2, $baseCount, 2]);
@@ -729,22 +730,22 @@ class AssessmentExportController extends Controller
         $sheet->getColumnDimensionByColumn($summaryStart)->setWidth(16);
         $sheet->getColumnDimensionByColumn($summaryStart + 1)->setWidth(10);
 
-        $sheet->getStyle([1, 3, max($lastColumn, 1), 3])->getFont()->setBold(true);
+        $sheet->getStyle([1, 3, max($lastColumn, 1), 3])->getFont()->setName('TH Sarabun New')->setBold(true)->setSize(14);
         $sheet->getStyle([1, 3, max($lastColumn, 1), 3])->getFill()
             ->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('EDEDED');
         $sheet->getStyle([1, 3, max($lastColumn, 1), 3])->getAlignment()
             ->setHorizontal(Alignment::HORIZONTAL_CENTER)
             ->setVertical(Alignment::VERTICAL_CENTER)
             ->setWrapText(true);
-        $sheet->getStyle([1, 2, max($lastColumn, 1), 2])->getFont()->setBold(true);
+        $sheet->getStyle([1, 2, max($lastColumn, 1), 2])->getFont()->setName('TH Sarabun New')->setBold(true)->setSize(14);
         $sheet->getStyle([1, 2, max($lastColumn, 1), 2])->getAlignment()
             ->setHorizontal(Alignment::HORIZONTAL_CENTER)->setVertical(Alignment::VERTICAL_CENTER);
-        $sheet->getRowDimension(2)->setRowHeight(22);
+        $sheet->getRowDimension(2)->setRowHeight(26);
         foreach ($columnTypes as $index => $type) {
             $this->paintBand($sheet, $competencyStart + $index, 3, $competencyStart + $index, $colors[$type]);
         }
         $this->paintBand($sheet, $summaryStart, 3, $lastColumn, 'E2EFDA');
-        $sheet->getRowDimension(3)->setRowHeight(56);
+        $sheet->getRowDimension(3)->setRowHeight(64);
 
         $employmentTypes = \Illuminate\Support\Facades\DB::table('employment_types')->pluck('name_th', 'id');
         $competencyIds = array_column($competencies, 'id');
