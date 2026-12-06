@@ -400,8 +400,8 @@ class AssessmentExportController extends Controller
     private function zipOfPeople(object $round, array $people, string $scope = 'all'): BinaryFileResponse
     {
         $path = tempnam(sys_get_temp_dir(), 'assessment-export-').'.zip';
-        $zip = new \ZipArchive();
-        $zip->open($path, \ZipArchive::CREATE | \ZipArchive::OVERWRITE);
+        $handle = fopen($path, 'wb');
+        $zip = new \ZipStream\ZipStream(outputStream: $handle, defaultEnableZeroHeader: true);
 
         $dropLevels = match ($scope) {
             'workline' => 1,
@@ -422,15 +422,13 @@ class AssessmentExportController extends Controller
             }
             $used[$key] = true;
 
-            $zip->addFromString(
-                $key,
-                $this->pdfRenderer->content($this->pdfForPerson($round, $person))
-            );
+            $zip->addFile($key, $this->pdfRenderer->content($this->pdfForPerson($round, $person)));
         }
 
-        $zip->close();
+        $zip->finish();
+        fclose($handle);
 
-        return response()->download($path, $this->export->filename('ผลการประเมินทั้งคณะ', $round, 'zip'))
+        return response()->download($path, $this->export->filename('ทั้งคณะ', $round, 'zip'))
             ->deleteFileAfterSend(true);
     }
 
