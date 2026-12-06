@@ -628,7 +628,12 @@ class AssessmentExportController extends Controller
     private function fillScoreSheet($sheet, string $title, string $kind, object $round, array $competencies, array $people, array $scores): void
     {
         $sheet->setTitle($title);
-        $competencyStart = $kind === 'support' ? 9 : 7;
+
+        $baseHeaders = $kind === 'support'
+            ? ['ลำดับ', 'ชื่อ-นามสกุล', 'ชื่อตำแหน่งงาน', 'ประเภทตำแหน่ง', 'ระดับ (แท่ง)', 'สังกัดงาน', 'สังกัดหน่วย']
+            : ['ลำดับ', 'ชื่อ-นามสกุล', 'ชื่อตำแหน่งงาน', 'ประเภทตำแหน่ง', 'ระดับ (แท่ง)'];
+
+        $competencyStart = count($baseHeaders) + 1;
         $lastColumn = $competencyStart - 1 + count($competencies);
 
         $sheet->mergeCells([1, 1, max($lastColumn, 2), 1]);
@@ -641,12 +646,6 @@ class AssessmentExportController extends Controller
         ) !== []));
         $sheet->mergeCells([1, 2, max($lastColumn, 2), 2]);
         $sheet->setCellValue([1, 2], 'จำนวน '.count($people).' คน · ประเมินแล้ว '.$assessed.' คน');
-
-        $baseHeaders = ['ลำดับ', 'ตำแหน่งบริหาร', 'ชื่อ-นามสกุล', 'ชื่อตำแหน่งงาน', 'ประเภทตำแหน่ง', 'ระดับ (แท่ง)'];
-        if ($kind === 'support') {
-            $baseHeaders[] = 'สังกัดงาน';
-            $baseHeaders[] = 'สังกัดหน่วย';
-        }
 
         foreach ($baseHeaders as $index => $header) {
             $sheet->setCellValue([$index + 1, 3], $header);
@@ -669,24 +668,26 @@ class AssessmentExportController extends Controller
         $sheet->getRowDimension(3)->setRowHeight(42);
 
         $employmentTypes = \Illuminate\Support\Facades\DB::table('employment_types')->pluck('name_th', 'id');
-        $roleKeys = \Illuminate\Support\Facades\DB::table('roles')->pluck('key', 'id');
 
         $row = 4;
         foreach ($people as $index => $person) {
             $user = $person['user'];
             $organization = $person['organization'];
-            $roleKey = $roleKeys[$user->role_id] ?? '';
 
-            $sheet->setCellValue([1, $row], $index + 1);
-            $sheet->setCellValue([2, $row], in_array($roleKey, ['dept_head', 'supervisor'], true) ? $user->position : '');
-            $sheet->setCellValue([3, $row], trim(($user->title ?: '').$user->name));
-            $sheet->setCellValue([4, $row], $user->position);
-            $sheet->setCellValue([5, $row], $employmentTypes[$user->employment_type_id] ?? '');
-            $sheet->setCellValue([6, $row], $user->level);
-
+            $values = [
+                $index + 1,
+                trim(($user->title ?: '').$user->name),
+                $user->position,
+                $employmentTypes[$user->employment_type_id] ?? '',
+                $user->level,
+            ];
             if ($kind === 'support') {
-                $sheet->setCellValue([7, $row], $organization['work'] ?? '');
-                $sheet->setCellValue([8, $row], $organization['unit'] ?? '');
+                $values[] = $organization['work'] ?? '';
+                $values[] = $organization['unit'] ?? '';
+            }
+
+            foreach ($values as $offset => $value) {
+                $sheet->setCellValue([$offset + 1, $row], $value);
             }
 
             $column = $competencyStart;
@@ -710,7 +711,8 @@ class AssessmentExportController extends Controller
         $freezeColumn = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($competencyStart);
         $sheet->freezePane($freezeColumn.'4');
 
-        foreach ([1 => 6, 2 => 24, 3 => 26, 4 => 24, 5 => 18, 6 => 18, 7 => 22, 8 => 22] as $columnIndex => $width) {
+        $widths = [1 => 6, 2 => 28, 3 => 24, 4 => 18, 5 => 18, 6 => 22, 7 => 22];
+        foreach ($widths as $columnIndex => $width) {
             if ($columnIndex <= $lastColumn) {
                 $sheet->getColumnDimensionByColumn($columnIndex)->setWidth($width);
             }
