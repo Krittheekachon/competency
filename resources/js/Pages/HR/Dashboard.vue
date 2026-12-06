@@ -163,7 +163,7 @@ const exportOptions = computed(() => {
         .map(([value, hint]) => ({ value, label: value, hint }));
 });
 const exportSelection = computed(() => (exportScope.value === 'user' ? exportSelected.value : exportOrg.value));
-const canExport = computed(() => Boolean(exportRoundId.value) && (exportScope.value === 'all' || exportSelection.value.length > 0));
+const canExport = computed(() => Boolean(exportRoundId.value) && exportPeople.value.length > 0 && (exportScope.value === 'all' || exportSelection.value.length > 0));
 const exportResultHint = computed(() => {
     if (exportMode.value === 'summary') {
         return 'ไฟล์สรุปรวม 1 ไฟล์';
