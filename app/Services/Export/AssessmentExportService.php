@@ -62,6 +62,7 @@ class AssessmentExportService
                     'user' => $user,
                     'role' => (string) ($user->role?->key ?? ''),
                     'organization' => [
+                        'workline' => (string) $user->workline,
                         'division' => $parts[0] ?? '',
                         'work' => $parts[1] ?? '',
                         'unit' => $parts[2] ?? '',

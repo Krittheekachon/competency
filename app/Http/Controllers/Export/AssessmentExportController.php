@@ -118,6 +118,7 @@ class AssessmentExportController extends Controller
                 'id' => (int) $row['user']->id,
                 'name' => trim(($row['user']->title ?: '').$row['user']->name),
                 'position' => $row['user']->position,
+                'workline' => $row['organization']['workline'] ?? '',
                 'division' => $row['organization']['division'] ?? '',
                 'work' => $row['organization']['work'] ?? '',
                 'unit' => $row['organization']['unit'] ?? '',
@@ -431,7 +432,7 @@ class AssessmentExportController extends Controller
             return array_map(fn (array $row): int => (int) $row['user']->id, $this->export->people($roundId));
         }
 
-        if (in_array($scope, ['division', 'work', 'unit'], true)) {
+        if (in_array($scope, ['workline', 'division', 'work', 'unit'], true)) {
             return $this->userIdsByOrganization($roundId, $ids, $scope);
         }
 

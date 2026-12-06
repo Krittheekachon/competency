@@ -135,6 +135,7 @@ const exportOrg = ref([]);
 const exportSearch = ref('');
 const exportScopes = [
     { value: 'all', label: 'ทั้งคณะ' },
+    { value: 'workline', label: 'สายงาน' },
     { value: 'division', label: 'ฝ่าย' },
     { value: 'work', label: 'งาน' },
     { value: 'unit', label: 'หน่วย' },
