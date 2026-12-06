@@ -401,7 +401,7 @@ class AssessmentExportController extends Controller
     {
         $path = tempnam(sys_get_temp_dir(), 'assessment-export-').'.zip';
         $handle = fopen($path, 'wb');
-        $zip = new \ZipStream\ZipStream(outputStream: $handle, defaultEnableZeroHeader: true);
+        $zip = new \ZipStream\ZipStream(outputStream: $handle, defaultEnableZeroHeader: true, sendHttpHeaders: false);
 
         $dropLevels = match ($scope) {
             'workline' => 1,
