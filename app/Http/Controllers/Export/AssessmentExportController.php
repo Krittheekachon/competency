@@ -78,26 +78,49 @@ class AssessmentExportController extends Controller
 
         foreach ($people as $person) {
             $workline = trim((string) ($person['organization']['workline'] ?? ''));
-            if ($workline === 'สายบริหาร' || $workline === 'สายวิชาการ') {
-                $workline === 'สายบริหาร' ? $management[] = $person : $academic[] = $person;
+            if ($workline === 'สายบริหาร') {
+                $management[] = $person;
                 continue;
             }
-
-            $work = trim((string) ($person['organization']['work'] ?? ''));
-            $work = $work !== '' ? $work : (trim((string) ($person['organization']['unit'] ?? '')) ?: 'ไม่ระบุงาน');
-            $support[$work][] = $person;
+            if ($workline === 'สายวิชาการ') {
+                $academic[] = $person;
+                continue;
+            }
+            $support[] = $person;
         }
 
         $sheets = [];
+
         if ($management !== []) {
             $sheets[] = ['title' => 'คะแนนระดับผู้บริหาร', 'kind' => 'executive', 'people' => $management];
         }
+
         if ($academic !== []) {
-            $sheets[] = ['title' => 'คะแนนระดับอาจารย์', 'kind' => 'academic', 'people' => $academic];
+            $sheets[] = ['title' => 'อาจารย์ (รวม)', 'kind' => 'academic', 'people' => $academic];
+            $groups = [];
+            foreach ($academic as $person) {
+                $division = trim((string) ($person['organization']['division'] ?? '')) ?: 'ไม่ระบุภาควิชา';
+                $groups[$division][] = $person;
+            }
+            ksort($groups);
+            foreach ($groups as $division => $group) {
+                $sheets[] = ['title' => $division, 'kind' => 'academic', 'people' => $group];
+            }
         }
-        ksort($support);
-        foreach ($support as $work => $group) {
-            $sheets[] = ['title' => $work, 'kind' => 'support', 'people' => $group];
+
+        if ($support !== []) {
+            $sheets[] = ['title' => 'สนับสนุน (รวม)', 'kind' => 'support', 'people' => $support];
+            $groups = [];
+            foreach ($support as $person) {
+                $unit = trim((string) ($person['organization']['unit'] ?? ''));
+                $work = trim((string) ($person['organization']['work'] ?? ''));
+                $label = $unit !== '' ? $unit : ($work !== '' ? $work : 'ไม่ระบุหน่วยงาน');
+                $groups[$label][] = $person;
+            }
+            ksort($groups);
+            foreach ($groups as $label => $group) {
+                $sheets[] = ['title' => $label, 'kind' => 'support', 'people' => $group];
+            }
         }
 
         return $sheets;

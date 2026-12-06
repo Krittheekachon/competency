@@ -143,6 +143,17 @@ const exportScopes = [
     { value: 'user', label: 'รายบุคคล' },
 ];
 const exportScopeLabel = computed(() => exportScopes.find((scope) => scope.value === exportScope.value)?.label || '');
+const exportScopeOptions = computed(() => (exportFormat.value === 'excel'
+    ? exportScopes.filter((scope) => scope.value === 'all' || scope.value === 'workline')
+    : exportScopes));
+const setExportFormat = (format) => {
+    exportFormat.value = format;
+    if (format === 'excel' && !['all', 'workline'].includes(exportScope.value)) {
+        exportScope.value = 'all';
+        exportOrg.value = [];
+        exportSelected.value = [];
+    }
+};
 const exportOptions = computed(() => {
     const q = exportSearch.value.trim().toLowerCase();
     if (exportScope.value === 'user') {
@@ -985,7 +996,7 @@ const formatWeight = (weight) => {
                             <span>ระดับข้อมูล</span>
                             <div class="export-scopes" role="tablist" aria-label="ระดับข้อมูล">
                                 <button
-                                    v-for="scope in exportScopes"
+                                    v-for="scope in exportScopeOptions"
                                     :key="scope.value"
                                     type="button"
                                     role="tab"
@@ -1000,8 +1011,8 @@ const formatWeight = (weight) => {
                         <div class="export-field">
                             <span>รูปแบบไฟล์</span>
                             <div class="export-scopes" role="tablist" aria-label="รูปแบบไฟล์">
-                                <button type="button" role="tab" class="export-scope" :class="{ on: exportFormat === 'pdf' }" :aria-selected="exportFormat === 'pdf'" @click="exportFormat = 'pdf'">PDF</button>
-                                <button type="button" role="tab" class="export-scope" :class="{ on: exportFormat === 'excel' }" :aria-selected="exportFormat === 'excel'" @click="exportFormat = 'excel'">Excel</button>
+                                <button type="button" role="tab" class="export-scope" :class="{ on: exportFormat === 'pdf' }" :aria-selected="exportFormat === 'pdf'" @click="setExportFormat('pdf')">PDF</button>
+                                <button type="button" role="tab" class="export-scope" :class="{ on: exportFormat === 'excel' }" :aria-selected="exportFormat === 'excel'" @click="setExportFormat('excel')">Excel</button>
                             </div>
                         </div>
 
