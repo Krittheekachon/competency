@@ -86,7 +86,7 @@ class AssessmentExportController extends Controller
             return $this->pdfRenderer->download($this->pdfForPerson($round, $person), $this->export->filename($person['user']->name, $round, 'pdf'));
         }
 
-        return $this->zipOfPeople($round, $people);
+        return $this->zipOfPeople($round, $people, $scope);
     }
 
     /** Employee export: the signed-in user's own self assessment. */
@@ -397,15 +397,33 @@ class AssessmentExportController extends Controller
         );
     }
 
-    private function zipOfPeople(object $round, array $people): BinaryFileResponse
+    private function zipOfPeople(object $round, array $people, string $scope = 'all'): BinaryFileResponse
     {
         $path = tempnam(sys_get_temp_dir(), 'assessment-export-').'.zip';
         $zip = new \ZipArchive();
         $zip->open($path, \ZipArchive::CREATE | \ZipArchive::OVERWRITE);
 
+        $dropLevels = match ($scope) {
+            'workline' => 1,
+            'division' => 2,
+            'work' => 3,
+            'unit', 'user' => 4,
+            default => 0,
+        };
+        $used = [];
+
         foreach ($people as $person) {
+            $folder = $this->zipFolder($person['organization'] ?? [], $dropLevels);
+            $filename = $this->export->filename($person['user']->name, $round, 'pdf');
+            $key = ltrim($folder.'/'.$filename, '/');
+            if (isset($used[$key])) {
+                $filename = preg_replace('/\.pdf$/u', '_'.$person['user']->id.'.pdf', $filename);
+                $key = ltrim($folder.'/'.$filename, '/');
+            }
+            $used[$key] = true;
+
             $zip->addFromString(
-                $this->export->filename($person['user']->name, $round, 'pdf'),
+                $key,
                 $this->pdfRenderer->content($this->pdfForPerson($round, $person))
             );
         }
@@ -414,6 +432,30 @@ class AssessmentExportController extends Controller
 
         return response()->download($path, $this->export->filename('ผลการประเมินทั้งคณะ', $round, 'zip'))
             ->deleteFileAfterSend(true);
+    }
+
+    /** Folder path inside the ZIP: support keeps ฝ่าย > งาน > หน่วย, academic keeps ภาควิชา, management stays flat. */
+    private function zipFolder(array $organization, int $dropLevels): string
+    {
+        $workline = trim((string) ($organization['workline'] ?? ''));
+
+        $segments = match ($workline) {
+            'สายบริหาร' => [],
+            'สายวิชาการ' => [$workline, $organization['division'] ?? ''],
+            default => [
+                $workline,
+                $organization['division'] ?? '',
+                $organization['work'] ?? '',
+                $organization['unit'] ?? '',
+            ],
+        };
+
+        $segments = array_values(array_filter(array_map(
+            fn ($segment): string => trim(str_replace(['/', '\\', '>', ':'], '-', (string) $segment)),
+            $segments
+        ), fn (string $segment): bool => $segment !== ''));
+
+        return implode('/', array_slice($segments, $dropLevels));
     }
 
     /** @param array<int, int> $ids */
