@@ -234,7 +234,7 @@ class AssessmentExportController extends Controller
             'name' => $competency['name'],
             'type' => $competency['type'],
             'expected' => $expected[$competency['id']] ?? null,
-            'actual' => $scores[$competency['id']] ?? null,
+            'actual' => (isset($scores[$competency['id']]) && (float) $scores[$competency['id']] > 0) ? $scores[$competency['id']] : null,
         ], $competencies);
 
         $actualValues = array_filter(array_column($rows, 'actual'), fn ($value) => $value !== null);
@@ -280,7 +280,7 @@ class AssessmentExportController extends Controller
                 }
             }
         }
-        $summary = ['total' => count($rows), 'belowCount' => count($below), 'worst' => $worst];
+        $summary = ['total' => count($rows), 'assessedCount' => count($actualValues), 'belowCount' => count($below), 'worst' => $worst];
 
         return $this->makePdf('pdf.assessment-result', [
             'round' => $round,
@@ -779,6 +779,9 @@ class AssessmentExportController extends Controller
             foreach ($competencies as $competency) {
                 $column = $competencyStart + array_search($competency, $competencies, true);
                 $value = $userScores[$competency['id']] ?? null;
+                if ($value !== null && (float) $value <= 0) {
+                    $value = null;
+                }
                 $cell = $sheet->getCell([$column, $row]);
                 $cell->setValue($value);
                 $cell->getStyle()->getNumberFormat()->setFormatCode('0');

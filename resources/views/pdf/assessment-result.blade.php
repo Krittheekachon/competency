@@ -127,7 +127,9 @@
     </table>
 
     <div class="summary">
-        @if (($summary['belowCount'] ?? 0) === 0)
+        @if (($summary['assessedCount'] ?? 0) === 0)
+            <div class="summary-title">ยังไม่มีผลการประเมิน</div>
+        @elseif (($summary['belowCount'] ?? 0) === 0)
             <div class="summary-title">ผ่านทุกข้อตามเกณฑ์ที่กำหนด</div>
         @else
             <div class="summary-title">ต่ำกว่าเกณฑ์ {{ $summary['belowCount'] }} จาก {{ $summary['total'] }} ข้อ</div>
