@@ -129,6 +129,7 @@ const exportOpen = ref(false);
 const exportRoundId = ref(null);
 const exportScope = ref('all');
 const exportMode = ref('individual');
+const exportFormat = ref('pdf');
 const exportPeople = ref([]);
 const exportSelected = ref([]);
 const exportOrg = ref([]);
@@ -165,6 +166,9 @@ const exportOptions = computed(() => {
 const exportSelection = computed(() => (exportScope.value === 'user' ? exportSelected.value : exportOrg.value));
 const canExport = computed(() => Boolean(exportRoundId.value) && exportPeople.value.length > 0 && (exportScope.value === 'all' || exportSelection.value.length > 0));
 const exportResultHint = computed(() => {
+    if (exportFormat.value === 'excel') {
+        return 'ไฟล์ Excel เดียว (แบ่งชีทตามสังกัด)';
+    }
     if (exportMode.value === 'summary') {
         return 'ไฟล์สรุปรวม 1 ไฟล์';
     }
@@ -223,6 +227,10 @@ const runPdfExport = () => {
 const runExcelExport = () => {
     if (!canExport.value) return;
     window.open(route('hr.results.export.excel', exportParams()), '_blank');
+};
+
+const runExport = () => {
+    exportFormat.value === 'excel' ? runExcelExport() : runPdfExport();
 };
 const overrideTypeId = ref(null);
 const selectedConfigRoundId = ref(null);
@@ -989,12 +997,24 @@ const formatWeight = (weight) => {
                             </div>
                         </div>
 
-                                                <div class="export-field">
-                            <span>รูปแบบผลลัพธ์</span>
-                            <div class="export-scopes" role="tablist" aria-label="รูปแบบผลลัพธ์">
+                        <div class="export-field">
+                            <span>รูปแบบไฟล์</span>
+                            <div class="export-scopes" role="tablist" aria-label="รูปแบบไฟล์">
+                                <button type="button" role="tab" class="export-scope" :class="{ on: exportFormat === 'pdf' }" :aria-selected="exportFormat === 'pdf'" @click="exportFormat = 'pdf'">PDF</button>
+                                <button type="button" role="tab" class="export-scope" :class="{ on: exportFormat === 'excel' }" :aria-selected="exportFormat === 'excel'" @click="exportFormat = 'excel'">Excel</button>
+                            </div>
+                        </div>
+
+                        <div v-if="exportFormat === 'pdf'" class="export-field">
+                            <span>ลักษณะไฟล์ PDF</span>
+                            <div class="export-scopes" role="tablist" aria-label="ลักษณะไฟล์ PDF">
                                 <button type="button" role="tab" class="export-scope" :class="{ on: exportMode === 'individual' }" :aria-selected="exportMode === 'individual'" @click="exportMode = 'individual'">รายบุคคล (ZIP)</button>
                                 <button type="button" role="tab" class="export-scope" :class="{ on: exportMode === 'summary' }" :aria-selected="exportMode === 'summary'" @click="exportMode = 'summary'">สรุปรวม (ไฟล์เดียว)</button>
                             </div>
+                        </div>
+                        <div v-else class="export-field export-note-field">
+                            <span>Excel</span>
+                            <p class="export-note">ไฟล์เดียว แบ่งชีทตามสังกัดอัตโนมัติ (ไม่มี ZIP/รายบุคคล)</p>
                         </div>
 <div v-if="exportScope !== 'all'" class="export-field">
                             <span>เลือก{{ exportScopeLabel }}</span>
@@ -1023,8 +1043,9 @@ const formatWeight = (weight) => {
                     <footer class="export-foot">
                         <span class="export-summary">{{ exportResultHint }}</span>
                         <div class="export-actions">
-                            <button class="btn btn-s" type="button" :disabled="!canExport" @click="runExcelExport">Excel</button>
-                            <button class="btn btn-p" type="button" :disabled="!canExport" @click="runPdfExport">PDF</button>
+                            <button class="btn btn-p" type="button" :disabled="!canExport" @click="runExport">
+                                {{ exportFormat === 'pdf' ? 'ดาวน์โหลด PDF' : 'ดาวน์โหลด Excel' }}
+                            </button>
                         </div>
                     </footer>
                 </div>
@@ -3647,4 +3668,5 @@ const formatWeight = (weight) => {
 .export-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 22px; border-top: 1px solid #eef0f3; background: #fcfcfd; }
 .export-summary { color: #6b7280; font-size: 12px; }
 .export-actions { display: flex; gap: 8px; }
+        .export-note { margin: 0; color: #6b7280; font-size: 12px; line-height: 1.6; }
 </style>
