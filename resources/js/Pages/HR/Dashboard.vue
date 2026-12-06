@@ -1012,10 +1012,6 @@ const formatWeight = (weight) => {
                                 <button type="button" role="tab" class="export-scope" :class="{ on: exportMode === 'summary' }" :aria-selected="exportMode === 'summary'" @click="exportMode = 'summary'">สรุปรวม (ไฟล์เดียว)</button>
                             </div>
                         </div>
-                        <div v-else class="export-field export-note-field">
-                            <span>Excel</span>
-                            <p class="export-note">ไฟล์เดียว แบ่งชีทตามสังกัดอัตโนมัติ (ไม่มี ZIP/รายบุคคล)</p>
-                        </div>
 <div v-if="exportScope !== 'all'" class="export-field">
                             <span>เลือก{{ exportScopeLabel }}</span>
                             <input v-model="exportSearch" class="inp export-search" type="search" :placeholder="`ค้นหา${exportScopeLabel}...`" />
