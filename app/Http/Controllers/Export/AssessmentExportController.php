@@ -633,6 +633,16 @@ class AssessmentExportController extends Controller
             ? ['ลำดับ', 'ชื่อ-นามสกุล', 'ชื่อตำแหน่งงาน', 'ประเภทตำแหน่ง', 'ระดับ (แท่ง)', 'สังกัดงาน', 'สังกัดหน่วย']
             : ['ลำดับ', 'ชื่อ-นามสกุล', 'ชื่อตำแหน่งงาน', 'ประเภทตำแหน่ง', 'ระดับ (แท่ง)'];
 
+        // Only the competencies this group was actually assessed on (keeps sheets dense).
+        $competencies = array_values(array_filter($competencies, function (array $competency) use ($people, $scores): bool {
+            foreach ($people as $person) {
+                if (array_key_exists($competency['id'], $scores[(int) $person['user']->id] ?? [])) {
+                    return true;
+                }
+            }
+
+            return false;
+        }));
         $baseCount = count($baseHeaders);
         $competencyStart = $baseCount + 1;
         $summaryColumns = 2;
@@ -765,7 +775,6 @@ class AssessmentExportController extends Controller
         $lastColumnLetter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex(max($lastColumn, 1));
         $sheet->setAutoFilter('A3:'.$lastColumnLetter.$lastRow);
         $freezeColumn = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($competencyStart);
-        $sheet->freezePane($freezeColumn.'4');
 
         $widths = [1 => 6, 2 => 28, 3 => 24, 4 => 18, 5 => 18, 6 => 22, 7 => 22];
         foreach ($widths as $columnIndex => $width) {
