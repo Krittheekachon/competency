@@ -5,7 +5,7 @@
     <title>สรุปผลการประเมินสมรรถนะ</title>
     <style>
         @page { margin: 24px 34px 46px; }
-        * { font-family: 'Sarabun', 'DejaVu Sans', sans-serif; }
+        * { font-family: 'sarabun', sans-serif; }
         body { font-size: 11.5px; line-height: 1.7; color: #000; }
         .official-head { text-align: center; margin-bottom: 8px; }
         .official-head .line1 { font-size: 13.5px; font-weight: 700; line-height: 1.5; }
@@ -38,6 +38,13 @@
     </style>
 </head>
 <body>
+<htmlpagefooter name="pdf-footer">
+    <div style="border-top: 1px solid #999; padding-top: 4px; color: #333; font-size: 9px;">
+        ส่งออกเมื่อ {{ $exportedAt->format('d/m/Y H:i') }} น. โดยระบบ Competency & IDP คณะวิศวกรรมศาสตร์
+    </div>
+</htmlpagefooter>
+<sethtmlpagefooter name="pdf-footer" value="on" />
+
     <div class="official-head">
         <div class="line1">สรุปผลการประเมินสมรรถนะ แผนพัฒนารายบุคคล IDP (Individual Development Plan)</div>
         <div class="line2">
@@ -69,11 +76,7 @@
         <div class="chart">
             <img src="{{ str_replace('\\', '/', $chartPath) }}">
         </div>
-        <div class="legend">
-            <span class="solid"></span>ผลประเมิน
-            &nbsp;&nbsp;
-            <span class="dash"></span>ระดับคาดหวัง
-        </div>
+        <div class="legend">—— ผลประเมิน &nbsp;&nbsp;&nbsp; - - ระดับคาดหวัง</div>
     @endif
 
     <table class="result">
@@ -133,10 +136,5 @@
                 {{ collect($summary['worst'])->map(fn ($item) => $item['name'].' ('.number_format($item['diff'], 2).')')->implode(', ') }}
             </div>
         @endif
-    </div>
-
-    <div class="page-footer">
-        ส่งออกเมื่อ {{ $exportedAt->format('d/m/Y H:i') }} น. โดยระบบ Competency & IDP คณะวิศวกรรมศาสตร์
-    </div>
-</body>
+    </div></body>
 </html>

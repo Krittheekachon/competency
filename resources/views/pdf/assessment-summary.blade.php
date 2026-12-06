@@ -5,7 +5,7 @@
     <title>สรุปผลการประเมินระดับหน่วยงาน</title>
     <style>
         @page { margin: 22px 30px 62px; }
-        * { font-family: 'Sarabun', 'DejaVu Sans', sans-serif; }
+        * { font-family: 'sarabun', sans-serif; }
         body { font-size: 11px; line-height: 1.6; color: #1f2937; }
         h1 { font-size: 18px; margin: 0 0 2px; }
         .muted { color: #6b7280; font-size: 10.5px; }
@@ -45,6 +45,13 @@
     </style>
 </head>
 <body>
+<htmlpagefooter name="pdf-footer">
+    <div style="border-top: 1px solid #999; padding-top: 4px; color: #333; font-size: 9px;">
+        ส่งออกเมื่อ {{ $exportedAt->format('d/m/Y H:i') }} น. โดยระบบ Competency & IDP คณะวิศวกรรมศาสตร์
+    </div>
+</htmlpagefooter>
+<sethtmlpagefooter name="pdf-footer" value="on" />
+
     <div class="header">
         <h1>ผลการประเมินสมรรถนะ (สรุประดับหน่วยงาน)</h1>
         <div class="muted">คณะวิศวกรรมศาสตร์ มหาวิทยาลัยขอนแก่น · {{ $unitLabel }}</div>
@@ -145,10 +152,5 @@
                 </tbody>
             </table>
         </div>
-    @endforeach
-
-    <div class="page-footer">
-        ส่งออกเมื่อ {{ $exportedAt->format('d/m/Y H:i') }} น. โดยระบบ Competency & IDP คณะวิศวกรรมศาสตร์
-    </div>
-</body>
+    @endforeach</body>
 </html>

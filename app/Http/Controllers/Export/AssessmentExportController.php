@@ -18,7 +18,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class AssessmentExportController extends Controller
 {
-    public function __construct(private AssessmentExportService $export) {}
+    public function __construct(private AssessmentExportService $export, private \App\Services\Export\PdfRenderer $pdfRenderer) {}
 
     /** Excel: supervisor and employee score sheets for one round. */
     public function excel(Request $request): StreamedResponse
@@ -75,6 +75,7 @@ class AssessmentExportController extends Controller
 
         $people = $this->export->people($roundId, $userIds);
         abort_if($people === [], 404);
+        \Illuminate\Support\Facades\Log::info('PDFDEBUG', ['scope' => $scope, 'ids' => $userIds, 'people' => count($people)]);
 
         if ($mode === 'summary') {
             return $this->summaryPdf($round, $people, $this->export->scores((int) $round->id), $scope, $ids, (string) $request->query('label', ''));
@@ -82,7 +83,7 @@ class AssessmentExportController extends Controller
         if (count($people) === 1) {
             $person = $people[0];
 
-            return $this->pdfForPerson($round, $person)->download($this->export->filename($person['user']->name, $round, 'pdf'));
+            return $this->pdfRenderer->download($this->pdfForPerson($round, $person), $this->export->filename($person['user']->name, $round, 'pdf'));
         }
 
         return $this->zipOfPeople($round, $people);
@@ -103,7 +104,7 @@ class AssessmentExportController extends Controller
             'organization' => ['division' => '', 'work' => '', 'unit' => ''],
         ];
 
-        return $this->pdfForPerson($round, $person)->download($this->export->filename($user->name, $round, 'pdf'));
+        return $this->pdfRenderer->download($this->pdfForPerson($round, $person), $this->export->filename($user->name, $round, 'pdf'));
     }
 
     /** People who have assessments in a round, for the HR export picker. */
@@ -123,7 +124,7 @@ class AssessmentExportController extends Controller
             ], $this->export->people($roundId)),
         ]);
     }
-    private function pdfForPerson(object $round, array $person): \Barryvdh\DomPDF\PDF
+    private function pdfForPerson(object $round, array $person): \Mpdf\Mpdf
     {
         $user = $person['user'];
         $scores = $this->export->scores((int) $round->id)[(int) $user->id] ?? [];
@@ -314,7 +315,7 @@ class AssessmentExportController extends Controller
                 default => implode(', ', array_map('strval', $ids)),
             };
 
-        return $this->makePdf('pdf.assessment-summary', [
+        return $this->pdfRenderer->download($this->makePdf('pdf.assessment-summary', [
             'round' => $round,
             'unitLabel' => $unitLabel,
             'scope' => $scope,
@@ -329,7 +330,7 @@ class AssessmentExportController extends Controller
             'chartPath' => $chartPath,
             'chartType' => $chartType,
             'exportedAt' => now(),
-        ])->download($this->export->filename('ผลการประเมินสรุปรวม_'.$unitLabel, $round, 'pdf'));
+        ]), $this->export->filename('ผลการประเมินสรุปรวม_'.$unitLabel, $round, 'pdf'));
     }
 
     /** Rows at the top/bottom of the list, including every tie at the cut-off. */
@@ -370,12 +371,9 @@ class AssessmentExportController extends Controller
         imagepng($image, $path);
         imagedestroy($image);
     }
-    private function makePdf(string $view, array $data): \Barryvdh\DomPDF\PDF
+    private function makePdf(string $view, array $data): \Mpdf\Mpdf
     {
-        $pdf = Pdf::loadView($view, $data)->setPaper('a4')->setOption('defaultFont', 'Sarabun');
-        $this->registerThaiFonts($pdf);
-
-        return $pdf;
+        return $this->pdfRenderer->make($view, $data);
     }
 
     /** DomPDF only embeds Thai glyphs when the family is registered from a real TTF. */
@@ -405,8 +403,10 @@ class AssessmentExportController extends Controller
         $zip->open($path, \ZipArchive::CREATE | \ZipArchive::OVERWRITE);
 
         foreach ($people as $person) {
-            $pdf = $this->pdfForPerson($round, $person);
-            $zip->addFromString($this->export->filename($person['user']->name, $round, 'pdf'), $pdf->output());
+            $zip->addFromString(
+                $this->export->filename($person['user']->name, $round, 'pdf'),
+                $this->pdfRenderer->content($this->pdfForPerson($round, $person))
+            );
         }
 
         $zip->close();
