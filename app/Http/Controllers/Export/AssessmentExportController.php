@@ -633,30 +633,65 @@ class AssessmentExportController extends Controller
             ? ['ลำดับ', 'ชื่อ-นามสกุล', 'ชื่อตำแหน่งงาน', 'ประเภทตำแหน่ง', 'ระดับ (แท่ง)', 'สังกัดงาน', 'สังกัดหน่วย']
             : ['ลำดับ', 'ชื่อ-นามสกุล', 'ชื่อตำแหน่งงาน', 'ประเภทตำแหน่ง', 'ระดับ (แท่ง)'];
 
-        $competencyStart = count($baseHeaders) + 1;
-        $lastColumn = $competencyStart - 1 + count($competencies);
+        $baseCount = count($baseHeaders);
+        $competencyStart = $baseCount + 1;
+        $summaryColumns = 2;
+        $lastColumn = $competencyStart - 1 + count($competencies) + $summaryColumns;
 
+        // Row 1: document title
         $sheet->mergeCells([1, 1, max($lastColumn, 2), 1]);
-        $sheet->setCellValue([1, 1], 'ข้อมูลการประเมินแผนการพัฒนารายบุคคล IDP ('.$round->name.')');
+        $sheet->setCellValue([1, 1], 'ข้อมูลการประเมินแผนการพัฒนารายบุคคล IDP (Individual Development Plan) '.$title);
         $sheet->getStyle([1, 1])->getFont()->setBold(true)->setSize(14);
+        $sheet->getStyle([1, 1])->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+        $sheet->getRowDimension(1)->setRowHeight(26);
 
-        $assessed = count(array_filter($people, fn (array $person): bool => array_filter(
-            $scores[(int) $person['user']->id] ?? [],
-            fn ($value): bool => (float) $value > 0
-        ) !== []));
-        $sheet->mergeCells([1, 2, max($lastColumn, 2), 2]);
-        $sheet->setCellValue([1, 2], 'จำนวน '.count($people).' คน · ประเมินแล้ว '.$assessed.' คน');
+        // Row 2: group headers (detail / per competency type / summary)
+        $sheet->mergeCells([1, 2, $baseCount, 2]);
+        $sheet->setCellValue([1, 2], 'รายละเอียด');
+        $this->paintBand($sheet, 1, 2, $baseCount, 'F2F2F2');
 
+        $groups = ['CC' => [], 'FC' => [], 'MC' => []];
+        foreach ($competencies as $index => $competency) {
+            $type = in_array($competency['type'], ['FC1', 'FC2'], true) ? 'FC' : $competency['type'];
+            $groups[in_array($type, ['CC', 'FC', 'MC'], true) ? $type : 'CC'][] = $index;
+        }
+
+        $labels = [
+            'CC' => 'สมรรถนะหลัก (Core Competency : CC)',
+            'FC' => 'สมรรถนะประจำตำแหน่ง (Functional Competency : FC)',
+            'MC' => 'สมรรถนะทางการบริหาร (Managerial Competency : MC)',
+        ];
+        $colors = ['CC' => 'FFF2CC', 'FC' => 'DDEBF7', 'MC' => 'FCE4D6'];
+
+        foreach ($groups as $type => $indexes) {
+            if ($indexes === []) {
+                continue;
+            }
+            $from = $competencyStart + min($indexes);
+            $to = $competencyStart + max($indexes);
+            $sheet->mergeCells([$from, 2, $to, 2]);
+            $sheet->setCellValue([$from, 2], $labels[$type]);
+            $this->paintBand($sheet, $from, 2, $to, $colors[$type]);
+        }
+
+        $summaryStart = $competencyStart + count($competencies);
+        $sheet->mergeCells([$summaryStart, 2, $lastColumn, 2]);
+        $sheet->setCellValue([$summaryStart, 2], 'สรุป');
+        $this->paintBand($sheet, $summaryStart, 2, $lastColumn, 'E2EFDA');
+
+        // Row 3: column headers
         foreach ($baseHeaders as $index => $header) {
             $sheet->setCellValue([$index + 1, 3], $header);
         }
-
-        $column = $competencyStart;
         foreach ($competencies as $index => $competency) {
+            $column = $competencyStart + $index;
             $sheet->setCellValue([$column, 3], '(' . ($index + 1) . ') ' . $competency['name']);
-            $sheet->getColumnDimensionByColumn($column)->setWidth(17);
-            $column++;
+            $sheet->getColumnDimensionByColumn($column)->setWidth(16);
         }
+        $sheet->setCellValue([$summaryStart, 3], 'จำนวนสมรรถนะที่ผ่าน');
+        $sheet->setCellValue([$summaryStart + 1, 3], '% ที่ผ่าน');
+        $sheet->getColumnDimensionByColumn($summaryStart)->setWidth(16);
+        $sheet->getColumnDimensionByColumn($summaryStart + 1)->setWidth(10);
 
         $sheet->getStyle([1, 3, max($lastColumn, 1), 3])->getFont()->setBold(true);
         $sheet->getStyle([1, 3, max($lastColumn, 1), 3])->getFill()
@@ -665,9 +700,14 @@ class AssessmentExportController extends Controller
             ->setHorizontal(Alignment::HORIZONTAL_CENTER)
             ->setVertical(Alignment::VERTICAL_CENTER)
             ->setWrapText(true);
-        $sheet->getRowDimension(3)->setRowHeight(42);
+        $sheet->getStyle([1, 2, max($lastColumn, 1), 2])->getFont()->setBold(true);
+        $sheet->getStyle([1, 2, max($lastColumn, 1), 2])->getAlignment()
+            ->setHorizontal(Alignment::HORIZONTAL_CENTER)->setVertical(Alignment::VERTICAL_CENTER);
+        $sheet->getRowDimension(2)->setRowHeight(22);
+        $sheet->getRowDimension(3)->setRowHeight(56);
 
         $employmentTypes = \Illuminate\Support\Facades\DB::table('employment_types')->pluck('name_th', 'id');
+        $competencyIds = array_column($competencies, 'id');
 
         $row = 4;
         foreach ($people as $index => $person) {
@@ -690,14 +730,30 @@ class AssessmentExportController extends Controller
                 $sheet->setCellValue([$offset + 1, $row], $value);
             }
 
-            $column = $competencyStart;
+            $userScores = $scores[(int) $user->id] ?? [];
+            $expected = $this->export->expected($user, $competencyIds, (int) $round->id);
+            $passed = 0;
+            $counted = 0;
+
             foreach ($competencies as $competency) {
-                $value = $scores[(int) $user->id][$competency['id']] ?? null;
+                $column = $competencyStart + array_search($competency, $competencies, true);
+                $value = $userScores[$competency['id']] ?? null;
                 $cell = $sheet->getCell([$column, $row]);
                 $cell->setValue($value);
                 $cell->getStyle()->getNumberFormat()->setFormatCode('0.00');
-                $column++;
+
+                $expectedLevel = $expected[$competency['id']] ?? null;
+                if ($expectedLevel !== null && $value !== null && (float) $value > 0) {
+                    $counted++;
+                    if ((float) $value >= (float) $expectedLevel) {
+                        $passed++;
+                    }
+                }
             }
+
+            $sheet->setCellValue([$summaryStart, $row], $counted > 0 ? $passed.'/'.$counted : '-');
+            $sheet->setCellValue([$summaryStart + 1, $row], $counted > 0 ? $passed / $counted : null);
+            $sheet->getStyle([$summaryStart + 1, $row])->getNumberFormat()->setFormatCode('0%');
 
             $row++;
         }
@@ -713,9 +769,15 @@ class AssessmentExportController extends Controller
 
         $widths = [1 => 6, 2 => 28, 3 => 24, 4 => 18, 5 => 18, 6 => 22, 7 => 22];
         foreach ($widths as $columnIndex => $width) {
-            if ($columnIndex <= $lastColumn) {
+            if ($columnIndex <= $baseCount) {
                 $sheet->getColumnDimensionByColumn($columnIndex)->setWidth($width);
             }
         }
+    }
+
+    private function paintBand($sheet, int $fromColumn, int $row, int $toColumn, string $rgb): void
+    {
+        $sheet->getStyle([$fromColumn, $row, $toColumn, $row])->getFill()
+            ->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB($rgb);
     }
 }
