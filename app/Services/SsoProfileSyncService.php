@@ -63,10 +63,21 @@ class SsoProfileSyncService
                         'sso' => 'ไม่สามารถยืนยันข้อมูล KKU SSO ได้ กรุณาติดต่อผู้ดูแลระบบ',
                     ]);
                 }
-                $emailCandidates = collect([
+                $providedEmails = collect([
                     $profileEmail,
                     $tokenEmail,
                 ])->filter()->unique(fn (string $email): string => Str::lower($email))->values();
+
+                $emailCandidates = $providedEmails
+                    ->filter(fn (string $email): bool => $this->isAllowedEmail($email))
+                    ->values();
+
+                if ($providedEmails->isNotEmpty() && $emailCandidates->isEmpty()) {
+                    throw ValidationException::withMessages([
+                        'sso' => 'ระบบนี้เปิดให้เฉพาะบุคลากรที่ใช้อีเมล @kku.ac.th เท่านั้น',
+                    ]);
+                }
+
                 $user = $this->findUser($employeeId, $ssoUserId, $emailCandidates->all());
                 $isNew = ! $user;
 
@@ -146,7 +157,11 @@ class SsoProfileSyncService
         if (! $employeeId && ! $ssoUserId) {
             throw ValidationException::withMessages(['sso' => 'ไม่สามารถยืนยันข้อมูล KKU SSO ได้ กรุณาติดต่อผู้ดูแลระบบ']);
         }
-        $email = $this->firstIdentityString([$profile['email'] ?? null, $token['email'] ?? null]);
+        $email = $this->firstIdentityString(
+            collect([$profile['email'] ?? null, $token['email'] ?? null])
+                ->filter(fn ($value): bool => is_string($value) && $this->isAllowedEmail($value))
+                ->all()
+        );
         if (! $email || User::query()->whereRaw('LOWER(TRIM(email)) = ?', [Str::lower($email)])->exists()) {
             throw ValidationException::withMessages(['sso' => 'ไม่สามารถยืนยันข้อมูล KKU SSO ได้ กรุณาติดต่อผู้ดูแลระบบ']);
         }
@@ -443,6 +458,26 @@ class SsoProfileSyncService
         }
 
         return null;
+    }
+
+    private function isAllowedEmail(string $email): bool
+    {
+        $email = Str::lower(trim($email));
+        if ($email === '' || ! str_contains($email, '@')) {
+            return false;
+        }
+
+        $domain = Str::afterLast($email, '@');
+        $allowed = config('services.kku_sso.allowed_email_domains', ['kku.ac.th']);
+        $allowed = is_array($allowed) && $allowed !== [] ? $allowed : ['kku.ac.th'];
+
+        foreach ($allowed as $candidate) {
+            if ($domain === Str::lower(trim((string) $candidate))) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** @param array<string, mixed> $payload @param array<int, string> $keys */

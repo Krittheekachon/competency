@@ -207,6 +207,22 @@ class KkuSsoAuthenticationTest extends TestCase
         $this->assertDatabaseCount('users', 0);
     }
 
+    public function test_sso_rejects_kkumail_accounts(): void
+    {
+        try {
+            app(SsoProfileSyncService::class)->sync(
+                ['employeeId' => 'student-1', 'userId' => 'student.user', 'email' => 'student@kkumail.com'],
+                ['employeeId' => 'student-1', 'userId' => 'student.user', 'email' => 'student@kkumail.com', 'firstname' => 'Student', 'lastname' => 'Test'],
+            );
+
+            $this->fail('SSO must reject non-kku.ac.th emails.');
+        } catch (\Illuminate\Validation\ValidationException $exception) {
+            $this->assertStringContainsString('@kku.ac.th', implode(' ', $exception->errors()['sso'] ?? []));
+        }
+
+        $this->assertDatabaseCount('users', 0);
+    }
+
     public function test_sso_provisions_an_unknown_user_without_assigning_internal_structure(): void
     {
         Http::fake([
@@ -646,7 +662,7 @@ class KkuSsoAuthenticationTest extends TestCase
                 'ok' => true,
                 'accessToken' => 'test-access-token',
                 'employeeId' => 'token-email-user',
-                'email' => 'token-email@example.test',
+                'email' => 'token-email@kku.ac.th',
             ]),
             'https://sso-uat-api.kku.ac.th/user.profile' => Http::response([
                 'ok' => true,
@@ -664,7 +680,7 @@ class KkuSsoAuthenticationTest extends TestCase
 
         $user = User::query()->where('sso', 'token-email-user')->firstOrFail();
         $this->assertAuthenticatedAs($user);
-        $this->assertSame('token-email@example.test', $user->email);
+        $this->assertSame('token-email@kku.ac.th', $user->email);
         $this->assertNotNull($user->email_verified_at);
         $response->assertRedirect(route('dashboard', absolute: false));
     }

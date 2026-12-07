@@ -49,6 +49,7 @@ return [
         'logout_redirect_url' => env('KKU_SSO_LOGOUT_REDIRECT_URL', rtrim((string) env('APP_URL', 'http://localhost'), '/')),
         'password_login_enabled' => filter_var(env('KKU_SSO_PASSWORD_LOGIN_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
         'timeout' => max(1, (int) env('KKU_SSO_TIMEOUT', 10)),
+        'allowed_email_domains' => array_values(array_filter(array_map('trim', explode(',', (string) env('KKU_SSO_ALLOWED_EMAIL_DOMAINS', 'kku.ac.th'))))),
     ],
 
 ];
