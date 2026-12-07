@@ -45,7 +45,7 @@ class AssessmentExportController extends Controller
         abort_if($people === [], 404);
 
         $spreadsheet = new Spreadsheet();
-        $spreadsheet->getDefaultStyle()->getFont()->setName('TH Sarabun New')->setSize(14);
+        $spreadsheet->getDefaultStyle()->getFont()->setName('TH Sarabun New')->setSize(12);
         $first = true;
 
         foreach ($this->excelSheets($people) as $sheetData) {
@@ -629,7 +629,7 @@ class AssessmentExportController extends Controller
         $sheet->setTitle($title);
 
         $baseHeaders = match ($kind) {
-            'support' => ['ลำดับ', 'ชื่อ-นามสกุล', 'ชื่อตำแหน่งงาน', 'ประเภทตำแหน่ง', 'ระดับ (แท่ง)', 'สังกัดงาน', 'สังกัดหน่วย'],
+            'support' => ['ลำดับ', 'ชื่อ-นามสกุล', 'ชื่อตำแหน่งงาน', 'ประเภทตำแหน่ง', 'ระดับ (แท่ง)', 'ฝ่าย', 'สังกัดงาน', 'สังกัดหน่วย'],
             'academic' => ['ลำดับ', 'ชื่อ-นามสกุล', 'ชื่อตำแหน่งงาน', 'ประเภทตำแหน่ง', 'ระดับ (แท่ง)', 'ภาควิชา'],
             default => ['ลำดับ', 'ชื่อ-นามสกุล', 'ชื่อตำแหน่งงาน', 'ประเภทตำแหน่ง', 'ระดับ (แท่ง)'],
         };
@@ -652,9 +652,9 @@ class AssessmentExportController extends Controller
         // Row 1: document title
         $sheet->mergeCells([1, 1, max($lastColumn, 2), 1]);
         $sheet->setCellValue([1, 1], 'ข้อมูลการประเมินแผนการพัฒนารายบุคคล IDP (Individual Development Plan) '.$title);
-        $sheet->getStyle([1, 1])->getFont()->setName('TH Sarabun New')->setBold(true)->setSize(18);
+        $sheet->getStyle([1, 1])->getFont()->setName('TH Sarabun New')->setBold(true)->setSize(16);
         $sheet->getStyle([1, 1])->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
-        $sheet->getRowDimension(1)->setRowHeight(32);
+        $sheet->getRowDimension(1)->setRowHeight(28);
 
         // Row 2: group headers (detail / per competency type / summary)
         $sheet->mergeCells([1, 2, $baseCount, 2]);
@@ -700,29 +700,30 @@ class AssessmentExportController extends Controller
         foreach ($competencies as $index => $competency) {
             $column = $competencyStart + $index;
             $sheet->setCellValue([$column, 3], '(' . ($index + 1) . ') ' . $competency['name']);
-            $sheet->getColumnDimensionByColumn($column)->setWidth(16);
+            $sheet->getColumnDimensionByColumn($column)->setWidth(8);
         }
         $sheet->setCellValue([$summaryStart, 3], 'จำนวนสมรรถนะที่ผ่าน');
         $sheet->setCellValue([$summaryStart + 1, 3], '% ที่ผ่าน');
         $sheet->getColumnDimensionByColumn($summaryStart)->setWidth(16);
         $sheet->getColumnDimensionByColumn($summaryStart + 1)->setWidth(10);
 
-        $sheet->getStyle([1, 3, max($lastColumn, 1), 3])->getFont()->setName('TH Sarabun New')->setBold(true)->setSize(14);
+        $sheet->getStyle([1, 3, max($lastColumn, 1), 3])->getFont()->setName('TH Sarabun New')->setBold(true)->setSize(12);
         $sheet->getStyle([1, 3, max($lastColumn, 1), 3])->getFill()
             ->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('EDEDED');
         $sheet->getStyle([1, 3, max($lastColumn, 1), 3])->getAlignment()
             ->setHorizontal(Alignment::HORIZONTAL_CENTER)
             ->setVertical(Alignment::VERTICAL_CENTER)
             ->setWrapText(true);
-        $sheet->getStyle([1, 2, max($lastColumn, 1), 2])->getFont()->setName('TH Sarabun New')->setBold(true)->setSize(14);
+        $sheet->getStyle([1, 2, max($lastColumn, 1), 2])->getFont()->setName('TH Sarabun New')->setBold(true)->setSize(12);
         $sheet->getStyle([1, 2, max($lastColumn, 1), 2])->getAlignment()
             ->setHorizontal(Alignment::HORIZONTAL_CENTER)->setVertical(Alignment::VERTICAL_CENTER);
-        $sheet->getRowDimension(2)->setRowHeight(26);
+        $sheet->getRowDimension(2)->setRowHeight(22);
         foreach ($columnTypes as $index => $type) {
             $this->paintBand($sheet, $competencyStart + $index, 3, $competencyStart + $index, $colors[$type]);
         }
         $this->paintBand($sheet, $summaryStart, 3, $lastColumn, 'E2EFDA');
-        $sheet->getRowDimension(3)->setRowHeight(64);
+        $sheet->getRowDimension(3)->setRowHeight(80);
+        $sheet->getStyle([1, 3, max($lastColumn, 1), 3])->getFont()->setSize(12);
 
         $employmentTypes = \Illuminate\Support\Facades\DB::table('employment_types')->pluck('name_th', 'id');
         $competencyIds = array_column($competencies, 'id');
@@ -740,6 +741,7 @@ class AssessmentExportController extends Controller
                 $user->level,
             ];
             if ($kind === 'support') {
+                $values[] = $organization['division'] ?? '';
                 $values[] = $organization['work'] ?? '';
                 $values[] = $organization['unit'] ?? '';
             } elseif ($kind === 'academic') {
@@ -764,6 +766,7 @@ class AssessmentExportController extends Controller
                 $cell = $sheet->getCell([$column, $row]);
                 $cell->setValue($value);
                 $cell->getStyle()->getNumberFormat()->setFormatCode('0');
+                $cell->getStyle()->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
 
                 $expectedLevel = $expected[$competency['id']] ?? null;
                 if ($expectedLevel !== null && $value !== null && (float) $value > 0) {
@@ -774,7 +777,7 @@ class AssessmentExportController extends Controller
                 }
             }
 
-            $sheet->setCellValue([$summaryStart, $row], $counted > 0 ? $passed.'/'.$counted : '-');
+            $sheet->setCellValue([$summaryStart, $row], $counted > 0 ? $passed : null);
             $sheet->setCellValue([$summaryStart + 1, $row], $counted > 0 ? $passed / $counted : null);
             $sheet->getStyle([$summaryStart + 1, $row])->getNumberFormat()->setFormatCode('0%');
 
@@ -794,7 +797,7 @@ class AssessmentExportController extends Controller
         $sheet->setAutoFilter('A3:'.$lastColumnLetter.$lastRow);
         $freezeColumn = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($competencyStart);
 
-        $widths = [1 => 6, 2 => 28, 3 => 24, 4 => 18, 5 => 18, 6 => 22, 7 => 22];
+        $widths = [1 => 6, 2 => 26, 3 => 22, 4 => 16, 5 => 16, 6 => 18, 7 => 22, 8 => 22];
         foreach ($widths as $columnIndex => $width) {
             if ($columnIndex <= $baseCount) {
                 $sheet->getColumnDimensionByColumn($columnIndex)->setWidth($width);
