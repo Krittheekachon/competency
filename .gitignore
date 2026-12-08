@@ -44,3 +44,8 @@ auth.json
 /รายละเอียดข้อมูล IDP EN.xlsx
 /เกณฑ์การประเมินวิชาการ.pdf
 /เกณฑ์การประเมินสนับสนุน.pdf
+
+# Local dev artifacts
+/tmp/
+/.playwright-cli/
+/storage/fonts/
