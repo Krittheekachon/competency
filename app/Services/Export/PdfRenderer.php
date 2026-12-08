@@ -19,7 +19,8 @@ class PdfRenderer
         $fontData = (new FontVariables())->getDefaults()['fontdata'];
 
         $mpdf = new Mpdf([
-            'tempDir' => storage_path('app/mpdf'),
+            // Isolate metrics from the older Sarabun files without a zero-width space.
+            'tempDir' => storage_path('app/mpdf/sarabun-zwsp-v1'),
             'mode' => 'utf-8',
             'format' => 'A4',
             'margin_left' => 12,
@@ -29,7 +30,12 @@ class PdfRenderer
             'basepath' => base_path(),
             'fontDir' => array_merge($fontDirs, [resource_path('fonts')]),
             'fontdata' => $fontData + [
-                'sarabun' => ['R' => 'Sarabun-Regular.ttf', 'B' => 'Sarabun-Bold.ttf'],
+                'sarabun' => [
+                    'R' => 'Sarabun-Regular.ttf',
+                    'B' => 'Sarabun-Bold.ttf',
+                    // Position Thai vowels and tone marks using the font's OpenType tables.
+                    'useOTL' => 0xFF,
+                ],
             ],
             'default_font' => 'sarabun',
             'default_font_size' => 11,
