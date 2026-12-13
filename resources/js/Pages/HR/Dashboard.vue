@@ -1125,9 +1125,6 @@ const formatWeight = (weight) => {
                         <div>
                             <div class="position-kicker">COMPETENCY SETUP</div>
                             <div class="sec-t position-title">กำหนดสมรรถนะประจำตำแหน่ง</div>
-                            <div class="sec-s position-sub">
-                                เลือกตำแหน่ง แล้วเพิ่มสมรรถนะที่ใช้ในรอบประเมิน
-                            </div>
                         </div>
                         <div class="position-hero-metrics">
                             <div>
@@ -1162,8 +1159,11 @@ const formatWeight = (weight) => {
                                 นำเข้าจากรอบอื่น
                             </button>
                         </div>
+                        <div v-if="roundConfigLocked" class="competency-lock-banner round-config-lock" role="status">
+                            รอบประเมินนี้เริ่มหรือปิดแล้ว จึงเพิ่ม/ลบสมรรถนะไม่ได้
+                        </div>
                     </div>
-                    <div class="position-scope mb14">
+                    <div class="position-scope position-scope-type mb14">
                         <div class="position-workline">
                             <div class="position-scope-label filter-step-label">ตั้งค่าเฉพาะประเภทพนักงาน</div>
                             <div v-if="employmentTypes.length" class="position-segments">
@@ -1243,11 +1243,7 @@ const formatWeight = (weight) => {
                                 </div>
                             </div>
                         </div>
-                        <div v-if="!overrideTypeId && selectedRoundMethod === 'faculty'" class="position-card fc-rule-note">
-                            <h3>การเลือก FC</h3>
-                            <p class="position-card-sub">รอบรูปแบบคณะไม่ต้องเลือกหัวข้อ FC บุคลากรจะประเมิน FC ทุกข้อที่ผูกกับตำแหน่งนี้{{ assignedFcCompetencyCount ? ` (${assignedFcCompetencyCount} ข้อ)` : '' }} ไม่ต้องรอหัวหน้าอนุมัติหัวข้อ</p>
-                        </div>
-                        <div v-else-if="!overrideTypeId" class="position-card fc-rule-card fc-animated-section">
+                        <div v-if="!overrideTypeId && selectedRoundMethod !== 'faculty'" class="position-card fc-rule-card fc-animated-section">
                             <header class="fc-animated-head">
                                 <div class="fc-title-line">
                                     <h3>กำหนดจำนวน FC ที่ต้องเลือก <small>(จาก FC {{ assignedFcCompetencyCount }} ข้อ)</small></h3>
@@ -1289,10 +1285,7 @@ const formatWeight = (weight) => {
                         </div>
                     </div>
                     </div>
-                    <div v-if="roundConfigLocked" class="competency-lock-banner" role="status">
-                        รอบประเมินนี้เริ่มหรือปิดแล้ว จึงเพิ่ม/ลบสมรรถนะไม่ได้ — เลือกรอบที่ยังไม่เริ่ม หรือตั้งค่าให้เสร็จก่อนวันเริ่มประเมิน
-                    </div>
-                    <div v-else-if="page.props.errors?.competency_id || page.props.errors?.assessment_round_id" class="competency-lock-banner" role="alert">
+                    <div v-if="!roundConfigLocked && (page.props.errors?.competency_id || page.props.errors?.assessment_round_id)" class="competency-lock-banner" role="alert">
                         {{ page.props.errors.competency_id || page.props.errors.assessment_round_id }}
                     </div>
                     <div v-if="!currentTarget" class="competency-lock-banner" role="status">
@@ -1372,7 +1365,6 @@ const formatWeight = (weight) => {
                             <div class="position-panel-head">
                                 <div>
                                     <div class="ct">พจนานุกรมสมรรถนะ</div>
-                                    <div class="cs">แสดงเฉพาะ{{ selectedRoundFormatLabel }} ตามวิธีประเมินของรอบนี้{{ selectedRoundMethod === 'faculty' ? ' (MC ใช้รูปแบบตามกำหนดมหาวิทยาลัย)' : '' }}</div>
                                 </div>
                             </div>
                             <div class="dictionary-tools">
@@ -2087,11 +2079,6 @@ const formatWeight = (weight) => {
     font-size: 26px;
 }
 
-.position-sub {
-    color: rgba(248, 251, 255, 0.68);
-    max-width: 760px;
-    line-height: 1.65;
-}
 
 .position-hero-metrics {
     display: grid;
@@ -3530,6 +3517,8 @@ const formatWeight = (weight) => {
 .competency-workspace .btn-s { border: 1px solid var(--color-border); background: #fff; }
 .competency-workspace .btn-s:hover { border-color: var(--color-primary); color: var(--color-primary); background: var(--color-primary-soft); }
 .competency-workspace .assigned-actions { gap: 14px; }
+.content .assigned-actions .btn.btn-s { background: #fff; }
+.content .assigned-actions .btn.btn-s:hover { background: var(--color-primary-soft); }
 .competency-workspace .assigned-category-table th:last-child { width: 190px; }
 .competency-workspace .btn-danger-soft { display: inline-flex; align-items: center; justify-content: center; gap: 5px; color: #b42318; border: 1px solid #f5c2bd; background: #fff; }
 .competency-workspace .btn-danger-soft:hover:not(:disabled) { background: #fdecea; border-color: #b42318; color: #b42318; }
@@ -3579,8 +3568,8 @@ const formatWeight = (weight) => {
 .position-setup-top .unit-fc-toggle input:focus-visible + .unit-fc-toggle-track { outline: 2px solid var(--color-primary); outline-offset: 3px; }
 .position-setup-top .unit-fc-toggle input:disabled { cursor: wait; }
 .position-setup-top .unit-fc-toggle input:disabled + .unit-fc-toggle-track { opacity: .6; }
-.position-setup-top :is(.position-kicker, .position-sub, .position-card-label, .position-card-sub, .position-scope-label, .position-hero-metrics small, .round-config-copy, .lbl, .fc-rule-intro, .fc-rule-help, .fc-rule-field-label, .fc-rule-section p, .fc-rule-badge, .btn-sm, .position-warning) { font-size: 13px; }
-.position-setup-top :is(.position-sub, .position-card-sub, .position-card-label, .position-hero-metrics small, .round-config-copy, .fc-rule-intro, .fc-rule-help, .fc-rule-section p) { color: #5f6673; }
+.position-setup-top :is(.position-kicker, .position-card-label, .position-card-sub, .position-scope-label, .position-hero-metrics small, .round-config-copy, .lbl, .fc-rule-intro, .fc-rule-help, .fc-rule-field-label, .fc-rule-section p, .fc-rule-badge, .btn-sm, .position-warning) { font-size: 13px; }
+.position-setup-top :is(.position-card-sub, .position-card-label, .position-hero-metrics small, .round-config-copy, .fc-rule-intro, .fc-rule-help, .fc-rule-section p) { color: #5f6673; }
 .position-setup-top .position-hero-metrics > div { cursor: default; border: 0; box-shadow: none; border-radius: 0; background: transparent; }
 .position-setup-top .position-scope { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 2fr); align-items: start; gap: 20px; }
 .position-setup-top .position-picker { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
@@ -3606,7 +3595,14 @@ const formatWeight = (weight) => {
 .position-setup-top :is(button, input, select):focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
 .position-setup-top button:disabled { cursor: not-allowed; opacity: .6; }
 .import-preview { padding: 12px; border: 1px solid var(--color-border); border-radius: 8px; font-size: 13px; color: var(--color-text-secondary); }
+.position-setup-top .position-scope-type { grid-template-columns: minmax(0, 1fr); }
 @media (max-width: 992px) { .position-setup-top .position-scope, .position-setup-top .fc-rule-sections { grid-template-columns: minmax(0, 1fr); } }
+.position-setup-top .position-picker { border-left: 1px solid var(--color-border); padding-left: 20px; }
+.position-setup-top .position-picker .filter-step-label { color: #202428; font-weight: 700; }
+.position-setup-top .position-picker .sel { min-height: 44px; border: 1px solid #c3cad2; border-radius: 10px; background-color: #fff; color: #202428; font-size: 14px; font-weight: 600; box-shadow: 0 1px 3px rgba(16, 24, 40, .08); }
+.position-setup-top .position-picker .sel:hover { border-color: #8b95a1; }
+.position-setup-top .position-picker .sel:focus { border-color: var(--color-primary); box-shadow: 0 0 0 3px var(--color-primary-soft); outline: none; }
+@media (max-width: 992px) { .position-setup-top .position-picker { border-left: 0; padding-left: 0; } }
 @media (max-width: 640px) { .position-setup-top .position-picker, .position-setup-top .position-board { grid-template-columns: minmax(0, 1fr); } }
 @media (prefers-reduced-motion: reduce) { .position-setup-top *, .position-setup-top *::before, .position-setup-top *::after { transition: none !important; animation: none !important; } }
 .position-setup-top .fc-animated-section { container-type: inline-size; padding: 16px 20px; min-height: 0; }
@@ -3647,6 +3643,7 @@ const formatWeight = (weight) => {
 .competency-workspace .mc-workline-restriction { font-size: 13px; color: #5f6673; white-space: nowrap; }
 .position-segments button .type-count { display: inline-grid; place-items: center; min-width: 20px; margin-left: 6px; padding: 0 6px; border-radius: 999px; background: rgba(0, 0, 0, .06); font-size: 11px; font-weight: 600; }
 .competency-lock-banner { margin: 0 0 14px; padding: 12px 14px; border: 1px solid #fcd34d; border-radius: 10px; background: #fffbeb; color: #92400e; font-size: 13px; line-height: 1.6; }
+.round-config-lock { grid-column: 1 / -1; margin: 0; }
 .export-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 20px; background: rgba(17, 24, 39, .5); }
 .export-modal { width: min(600px, 100%); max-height: min(86vh, 780px); display: flex; flex-direction: column; border-radius: 18px; background: #fff; box-shadow: 0 32px 80px rgba(0, 0, 0, .3); overflow: hidden; }
 .export-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 20px 22px 16px; border-bottom: 1px solid #eef0f3; }

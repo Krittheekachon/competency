@@ -711,6 +711,7 @@ class DashboardController extends Controller
                 'assessment_rounds.assessment_method_version',
                 'assessment_rounds.topic_assignment_mode',
                 'assessment_rounds.competency_assignment_mode',
+                'assessment_rounds.idp_fill_mode',
                 'assessment_rounds.expected_level_mode',
                 'assessment_rounds.expected_level_fixed',
                 'assessment_rounds.self_assess_start',
@@ -733,6 +734,7 @@ class DashboardController extends Controller
                 'topicAssignmentMode' => $round->topic_assignment_mode,
                 'topicAssignmentLocked' => $this->fcSelectionRules->topicAssignmentLocked((int) $round->id),
                 'competencyAssignmentMode' => $round->competency_assignment_mode ?? 'position',
+                'idpFillMode' => $round->idp_fill_mode ?? 'form',
                 'competencyAssignmentLocked' => $round->self_assess_start !== null
                     && now()->startOfDay()->greaterThanOrEqualTo(\Carbon\Carbon::parse($round->self_assess_start)->startOfDay()),
                 'assessmentMethodLabel' => AssessmentMethodResolver::label($round->assessment_method),

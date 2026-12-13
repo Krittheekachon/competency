@@ -2029,7 +2029,6 @@ const logout = () => router.post(route('logout'));
 
                 <AdminIdpTools
                     v-else-if="activePage === 'admin-idp-tools'"
-                    :idp-fill-mode="page.props.idpFillMode || 'form'"
                     :competencies="competencies"
                     :idp-learning-methods="idpLearningMethods"
                     :learning-catalogs="hrCatalogItems"

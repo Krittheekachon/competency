@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, ref } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { router } from '@inertiajs/vue3';
 import UserMultiPicker from '../../Components/UserMultiPicker.vue';
 import DirectorParallelSettings from '../../Components/DirectorParallelSettings.vue';
@@ -15,7 +15,7 @@ const scoringTypes = ['CC', 'FC', 'MC'];
 const typeTabs = [
     { key: 'assessment', label: 'ลำดับการประเมิน' },
     { key: 'idp', label: 'ลำดับ IDP' },
-    { key: 'director', label: 'ผอ.' },
+    { key: 'director', label: 'ผู้อำนวยการ' },
 ];
 const reloadOnly = ['users', 'reviewerChainTemplates'];
 
@@ -123,6 +123,12 @@ const switchSettingsTab = (type) => {
     switchType(type);
     if (chainType.value === type) activeTab.value = type;
 };
+// เลือกสายแรกให้อัตโนมัติ เพื่อไม่ให้พื้นที่ขวาว่าง
+watch(() => [activeTab.value, draft.value, listed.value[0]?.id], () => {
+    if (activeTab.value === 'director' || draft.value || !listed.value.length) return;
+    selectedId.value = listed.value[0].id;
+    loadDraft(listed.value[0]);
+}, { immediate: true });
 const discard = () => {
     if (!dirty.value) return;
     loadDraft(selectedTemplate.value);
@@ -304,21 +310,16 @@ const lostStep = (step) => step.resolverType === 'fixed_user' && !step.reviewerI
 
 <template>
     <section class="rc-page">
-        <header class="rc-head">
-            <div class="sec-t">ลำดับการประเมิน &amp; IDP</div>
-            <div class="sec-s">สร้างและจัดการสายผู้ประเมิน กำหนดผู้ประเมินตามลำดับ และผู้ประเมินแต่ละคนให้คะแนนแทนพนักงานได้ในหัวข้อไหน (CC / FC / MC)</div>
-        </header>
-
-        <div class="rc-seg" role="tablist" aria-label="ประเภทการตั้งค่าลำดับการประเมิน">
+        <div class="rc-tabs" role="tablist" aria-label="ประเภทการตั้งค่าลำดับการประเมิน">
             <button v-for="tab in typeTabs" :id="`settings-tab-${tab.key}`" :key="tab.key" type="button" role="tab" :aria-selected="activeTab === tab.key" :aria-controls="tab.key === 'director' ? 'director-settings-panel' : 'chain-settings-panel'" :class="{ on: activeTab === tab.key }" @click="switchSettingsTab(tab.key)">
                 {{ tab.label }} <span v-if="tab.key !== 'director'" class="rc-count">{{ countByType(tab.key) }}</span>
             </button>
         </div>
 
         <div v-if="activeTab === 'director'" id="director-settings-panel" class="rc-director-panel" role="tabpanel" aria-labelledby="settings-tab-director">
-            <div class="rc-seg rc-director-modes" role="tablist" aria-label="ประเภทการตั้งค่า ผอ.">
-                <button type="button" role="tab" :aria-selected="directorMode === 'assessment'" :class="{ on: directorMode === 'assessment' }" @click="directorMode = 'assessment'">การประเมิน</button>
-                <button type="button" role="tab" :aria-selected="directorMode === 'idp'" :class="{ on: directorMode === 'idp' }" @click="directorMode = 'idp'">IDP</button>
+            <div class="rc-subtabs" role="tablist" aria-label="ประเภทการตั้งค่าผู้อำนวยการ">
+                <button type="button" role="tab" :aria-selected="directorMode === 'assessment'" :class="{ on: directorMode === 'assessment' }" @click="directorMode = 'assessment'">การประเมินสมรรถนะ</button>
+                <button type="button" role="tab" :aria-selected="directorMode === 'idp'" :class="{ on: directorMode === 'idp' }" @click="directorMode = 'idp'">แผน IDP</button>
             </div>
             <DirectorParallelSettings v-if="directorMode === 'assessment'" />
             <DirectorParallelIdpSettings v-else />
@@ -504,21 +505,29 @@ const lostStep = (step) => step.resolverType === 'fixed_user' && !step.reviewerI
 .rc-page { display: grid; gap: 14px; }
 .rc-layout { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 14px; align-items: start; }
 .rc-list { display: grid; gap: 12px; padding: 14px; position: sticky; top: 12px; }
-.rc-seg { display:flex; flex-wrap:wrap; width:fit-content; max-width:100%; gap:4px; padding:4px; border-radius:10px; background:#f1f5f9; }
-.rc-seg button:focus-visible { outline:3px solid #c93616; outline-offset:2px; }
 .rc-director-panel { min-width:0; display:grid; gap:14px; }.rc-director-panel :deep(.parallel-settings) { margin-top:0; }
-.rc-seg button { padding: 8px 6px; border: 0; border-radius: 8px; background: none; font: inherit; font-weight: 800; font-size: 13px; color: #64748b; cursor: pointer; }
-.rc-seg button.on { background: #fff; color: #c93616; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12); }
+.rc-tabs { display: flex; flex-wrap: wrap; width: fit-content; max-width: 100%; gap: 4px; padding: 4px; border: 1px solid var(--border); border-radius: var(--r); background: #fff; }
+.rc-tabs button { display: inline-flex; align-items: center; gap: 8px; min-height: 38px; padding: 0 16px; border: 0; border-radius: 6px; background: transparent; color: var(--text2); font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
+.rc-tabs button:hover:not(.on) { background: #f4f6f8; }
+.rc-tabs button.on { background: var(--blue); color: #fff; }
+.rc-tabs button.on .rc-count { background: rgba(255, 255, 255, .25); color: #fff; }
+.rc-tabs button:focus-visible { outline: 3px solid #c93616; outline-offset: 2px; }
+.rc-subtabs { display: flex; gap: 24px; border-bottom: 1px solid var(--border); }
+.rc-subtabs button { position: relative; padding: 10px 2px 12px; border: 0; background: none; color: var(--text3); font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
+.rc-subtabs button:hover:not(.on) { color: var(--text2); }
+.rc-subtabs button.on { color: #c93616; }
+.rc-subtabs button.on::after { content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; border-radius: 2px; background: #c93616; }
+.rc-subtabs button:focus-visible { outline: 3px solid #c93616; outline-offset: 2px; }
 .rc-count { display: inline-block; min-width: 20px; padding: 0 6px; border-radius: 999px; background: #e2e8f0; color: #475569; font-size: 12px; text-align: center; }
 .rc-list-tools { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
-.rc-items { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; max-height: 60vh; overflow-y: auto; }
-.rc-item { display: grid; gap: 3px; width: 100%; padding: 10px 12px; text-align: left; border: 1px solid #e2e8f0; border-radius: 10px; background: #fff; font: inherit; cursor: pointer; }
-.rc-item:hover { border-color: #cbd5e1; }
-.rc-item.on { border-color: #c93616; background: #fff7f4; box-shadow: 0 0 0 2px #fde4dc; }
+.rc-items { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; max-height: 60vh; overflow-y: auto; }
+.rc-item { display: grid; gap: 4px; width: 100%; padding: 11px 14px; text-align: left; border: 1px solid transparent; border-left: 3px solid transparent; border-radius: 8px; background: #fff; font: inherit; cursor: pointer; transition: background .12s; }
+.rc-item:hover { background: #f8fafc; }
+.rc-item.on { border-left-color: #c93616; background: #fff5f1; }
 .rc-item-name { font-weight: 800; color: #0f172a; }
 .rc-item-meta { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: #64748b; }
 .rc-none { margin: 0; color: #94a3b8; font-size: 13px; }
-.rc-detail { display: grid; gap: 16px; padding: 18px; min-height: 420px; align-content: start; }
+.rc-detail { display: grid; gap: 18px; padding: 20px 22px; min-height: 420px; align-content: start; }
 .rc-placeholder { display: grid; gap: 6px; place-content: center; justify-items: center; min-height: 340px; color: #94a3b8; text-align: center; }
 .rc-placeholder strong { color: #64748b; font-size: 16px; }
 .rc-detail-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }

@@ -46,6 +46,7 @@ const form = useForm({
     copy_from_round_id: props.rounds[0]?.id || '',
     assessment_method: 'standard',
     topic_assignment_mode: 'hr_assigned',
+    idp_fill_mode: 'form',
     expected_level_mode: 'by_level',
     expected_level_fixed: 4,
 });
@@ -126,6 +127,7 @@ const editRound = (round) => {
     form.copy_from_round_id = '';
     form.assessment_method = round.assessmentMethod || 'standard';
     form.topic_assignment_mode = round.topicAssignmentMode || 'employee_choice';
+    form.idp_fill_mode = round.idpFillMode || 'form';
     form.expected_level_mode = round.expectedLevelMode || 'by_level';
     form.expected_level_fixed = round.expectedLevelFixed || 4;
     form.clearErrors();
@@ -196,7 +198,6 @@ const dateLabel = (value) => value
         <header class="page-heading">
             <div>
                 <h1>รอบการประเมิน <span aria-hidden="true">▣</span></h1>
-                <p>เปิด-ปิดรอบ กำหนดช่วงเวลา และตรวจสอบสถานะ</p>
             </div>
             <button type="button" class="create-button" @click="openCreate">
                 <span aria-hidden="true">+</span> เปิดรอบใหม่
@@ -212,7 +213,6 @@ const dateLabel = (value) => value
                 </template>
                 <template v-else>
                     <strong class="active-name empty">ยังไม่มีรอบที่เปิดใช้งาน</strong>
-                    <span class="active-hint">กด “เปิดรอบใหม่” เพื่อเริ่มต้น</span>
                 </template>
             </section>
 
@@ -248,7 +248,6 @@ const dateLabel = (value) => value
                         <div>
                             <span>{{ isEditing ? 'แก้ไขข้อมูล' : 'เปิดรอบใหม่' }}</span>
                             <h2 id="round-editor-title">{{ isEditing ? form.name || 'แก้ไขรอบการประเมิน' : 'กำหนดรอบการประเมิน' }}</h2>
-                            <p>ระบุชื่อและช่วงเวลาที่บุคลากรกับหัวหน้าดำเนินการได้</p>
                         </div>
                         <button type="button" class="icon-close" aria-label="ปิดหน้าต่าง" @click="closeEditor">×</button>
                     </header>
@@ -280,8 +279,6 @@ const dateLabel = (value) => value
                                 <option value="hr_assigned">ใช้หัวข้อที่ HR กำหนด</option>
                                 <option value="employee_choice">ให้บุคลากรเลือกหัวข้อ FC เอง</option>
                             </select>
-                            <small v-if="form.topic_assignment_mode === 'hr_assigned'">ประเมินทุกหัวข้อที่ HR กำหนดให้ตามหน่วยงาน/ตำแหน่ง โดยไม่ต้องเลือกหรือส่งอนุมัติหัวข้อ</small>
-                            <small v-else>เลือก FC ให้ครบจำนวนที่ HR กำหนด แล้วส่งหัวหน้าลำดับ 1 อนุมัติก่อนเริ่มประเมิน CC, MC และ FC</small>
                             <small v-if="editingRound?.topicAssignmentLocked">ล็อกแล้ว เนื่องจากมีบุคลากรเริ่มประเมินหรือส่งหัวข้อ FC ในรอบนี้</small>
                             <em v-if="form.errors.topic_assignment_mode">{{ form.errors.topic_assignment_mode }}</em>
                         </label>
@@ -306,7 +303,14 @@ const dateLabel = (value) => value
                             </span>
                             <em v-if="form.errors.expected_level_mode">{{ form.errors.expected_level_mode }}</em>
                             <em v-else-if="form.errors.expected_level_fixed">{{ form.errors.expected_level_fixed }}</em>
-                            <small>เลือกเกณฑ์ได้แยกจากรูปแบบประเมิน: สายบริหารเว้นระดับตำแหน่งได้เมื่อใช้ค่าคงที่ แต่ต้องมีระดับเมื่อเลือกตามระดับตำแหน่ง</small>
+                        </label>
+                        <label class="field copy-field">
+                            <span>รูปแบบการกรอกแผน IDP</span>
+                            <select v-model="form.idp_fill_mode">
+                                <option value="quick">เลือกอย่างเดียว</option>
+                                <option value="form">กรอกฟอร์มรายละเอียด</option>
+                            </select>
+                            <em v-if="form.errors.idp_fill_mode">{{ form.errors.idp_fill_mode }}</em>
                         </label>
                         <label v-if="!isEditing && rounds.length" class="field copy-field">
                             <span>คัดลอกชุดสมรรถนะจาก <span class="info-tip" tabindex="0" title="คัดลอกสมรรถนะจากรอบที่เลือก" aria-label="คัดลอกสมรรถนะจากรอบที่เลือก">ⓘ</span></span>

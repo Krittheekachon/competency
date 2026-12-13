@@ -7,6 +7,7 @@ use App\Services\AssessmentMethodResolver;
 use App\Services\AssessmentRoundReadinessService;
 use App\Services\CompetencyAssessmentSyncService;
 use App\Services\FcSelectionRuleResolver;
+use App\Services\IdpFillMode;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -32,6 +33,7 @@ class AssessmentRoundController extends Controller
                 'assessment_method' => $method,
                 'topic_assignment_mode' => $data['topic_assignment_mode'] ?? FcSelectionRuleResolver::HR_ASSIGNED,
                 'competency_assignment_mode' => $data['competency_assignment_mode'] ?? 'position',
+                'idp_fill_mode' => $data['idp_fill_mode'] ?? 'form',
                 'assessment_method_version' => AssessmentMethodResolver::CURRENT_VERSIONS[$method],
                 ...$this->expectedLevelValues($data),
                 'snapshot_required' => true,
@@ -86,6 +88,7 @@ class AssessmentRoundController extends Controller
                 ...$this->methodValues($round, $data['assessment_method'] ?? null),
                 ...$this->topicAssignmentValues($round, $data['topic_assignment_mode'] ?? null),
                 'competency_assignment_mode' => $data['competency_assignment_mode'] ?? DB::table('assessment_rounds')->where('id', $round)->value('competency_assignment_mode') ?? 'position',
+                ...(isset($data['idp_fill_mode']) ? ['idp_fill_mode' => $data['idp_fill_mode']] : []),
                 ...$this->expectedLevelPolicyValues($round, $data),
                 'updated_at' => now(),
             ]);
@@ -187,6 +190,7 @@ class AssessmentRoundController extends Controller
             'assessment_method' => ['nullable', 'string', Rule::in(AssessmentMethodResolver::allowed())],
             'topic_assignment_mode' => ['nullable', 'string', Rule::in([FcSelectionRuleResolver::HR_ASSIGNED, FcSelectionRuleResolver::EMPLOYEE_CHOICE])],
             'competency_assignment_mode' => ['nullable', 'string', Rule::in(['position', 'employment_type'])],
+            'idp_fill_mode' => ['nullable', 'string', Rule::in(IdpFillMode::MODES)],
             'expected_level_mode' => ['nullable', 'string', Rule::in(['by_level', 'fixed'])],
             'expected_level_fixed' => ['nullable', 'integer', 'between:1,5', Rule::requiredIf(fn (): bool => $request->input('expected_level_mode') === 'fixed')],
         ], [
@@ -195,6 +199,7 @@ class AssessmentRoundController extends Controller
             'expected_level_fixed.required' => 'กรุณาเลือกระดับความคาดหวังที่ใช้กับทุกคนในรอบนี้',
             'expected_level_fixed.between' => 'ระดับความคาดหวังต้องอยู่ระหว่าง 1 ถึง 5',
             'assessment_method.in' => 'วิธีการประเมินที่เลือกไม่ถูกต้อง',
+            'idp_fill_mode.in' => 'รูปแบบการกรอกแผน IDP ที่เลือกไม่ถูกต้อง',
             'name.required' => 'กรุณาระบุชื่อรอบการประเมิน',
             'name.unique' => 'ชื่อรอบการประเมินนี้ถูกใช้แล้ว',
             'self_assess_start.required' => 'กรุณาระบุวันเริ่มการประเมินก่อนเปิดใช้งานรอบ',

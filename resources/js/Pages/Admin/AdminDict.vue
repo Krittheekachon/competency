@@ -379,11 +379,7 @@ interface AdminDictProps {competencies: any[];setCompetencies: any;competencyTyp
       {statusTarget.value && lifecycleSettings.value?.enabled &&
         <CompetencyStatusModal competency={statusTarget.value} settings={lifecycleSettings.value} action="retire"
           onClose={() => { statusTarget.value = null; }} onChanged={reloadLifecycle} />}
-      <div class="flex ic jb mb20">
-        <div>
-          <div class="sec-t">{view.value === 'list' ? 'พจนานุกรมสมรรถนะ ' : view.value === 'add' ? 'เพิ่มสมรรถนะการประเมิน ' : 'แก้ไขสมรรถนะการประเมิน '}</div>
-          <div class="sec-s">{view.value === 'list' ? 'กำหนดสมรรถนะรายข้อ แยกตามรูปแบบการประเมิน' : <>กรอกข้อมูลสมรรถนะและรายละเอียดระดับพฤติกรรม · <b>{formatInfo.value.label}</b></>}</div>
-        </div>
+      <div class="flex ic mb20" style={{ justifyContent: "flex-end" }}>
         <div class="flex" style={{ gap: "8px" }}>
           {view.value === 'list' ?
           <button class="btn btn-p" onClick={() => {clearForm();setType(getCompetencyTypeCode(competencyTypes[0]) || "");setView("add");}}>+ เพิ่มสมรรถนะ</button> :

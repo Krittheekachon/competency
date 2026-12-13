@@ -1,9 +1,5 @@
 <template>
   <div class="admin-users-head mb20">
-    <div>
-      <div class="sec-t">จัดการผู้ใช้งาน </div>
-      <div class="sec-s">รายชื่อบุคลากรทั้งหมด , กำหนดบทบาทในระบบ และลำดับการประเมิน</div>
-    </div>
     <div class="action-row">
       <!-- <button class="btn btn-s" type="button" @click="showImport = true"> Import Excel</button> -->
       <button class="btn btn-p add-user-btn" type="button" @click="openModal('modal-user')">+ เพิ่มผู้ใช้</button>
@@ -338,6 +334,7 @@ const roleOptions = [
   'รองคณบดี',
   'ผู้ช่วยคณบดี',
   'ผู้บริหารคณะ',
+  'ผู้อำนวยการ',
   'งานทรัพยากรบุคคล',
   'ผู้ดูแลระบบ',
 ];
@@ -695,7 +692,7 @@ const toggleStatus = (user: User) => {
 .admin-users-head {
   display: flex;
   align-items: flex-start;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 16px;
   flex-wrap: wrap;
 }
