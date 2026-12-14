@@ -1,4 +1,10 @@
 <div class="email-header">
-    <p class="email-brand">Competency &amp; IDP System</p>
-    <p class="email-subbrand">ระบบพัฒนาสมรรถนะและแผนพัฒนารายบุคคล</p>
+    <table role="presentation" class="email-header-table" cellpadding="0" cellspacing="0">
+        <tr>
+            <td class="email-logo-cell">
+                <img class="email-logo" src="{{ isset($message) ? $message->embed(public_path('images/enidp-email-mark.png')) : asset('images/enidp-email-mark.png') }}" width="105" height="47" alt="EN คณะวิศวกรรมศาสตร์">
+            </td>
+            <td class="email-faculty">FACULTY OF ENGINEERING &nbsp; | &nbsp; KHON KAEN UNIVERSITY</td>
+        </tr>
+    </table>
 </div>

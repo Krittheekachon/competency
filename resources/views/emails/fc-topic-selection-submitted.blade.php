@@ -10,6 +10,7 @@
 @include('emails.partials.summary-card', [
     'tone' => 'primary',
     'title' => 'หัวข้อที่รออนุมัติ',
+    'showCount' => true,
     'count' => count($topicNames),
     'description' => count($topicNames) > 0 ? implode(', ', $topicNames) : 'หัวข้อ FC',
 ])

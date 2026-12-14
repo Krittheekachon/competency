@@ -1,4 +1,5 @@
 <div class="email-footer">
-    <p>Competency &amp; IDP System</p>
-    <p>อีเมลนี้เป็นการแจ้งเตือนอัตโนมัติจากระบบ</p>
+    <p class="email-footer-brand">ENIDP</p>
+    <p>ระบบบริหารสมรรถนะและแผนพัฒนารายบุคคล</p>
+    <p>คณะวิศวกรรมศาสตร์ มหาวิทยาลัยขอนแก่น</p>
 </div>

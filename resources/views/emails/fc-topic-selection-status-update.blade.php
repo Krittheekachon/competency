@@ -33,6 +33,7 @@
 @include('emails.partials.summary-card', [
     'tone' => $statusDetails['tone'],
     'title' => $statusDetails['title'],
+    'showCount' => true,
     'count' => count($topicNames),
     'description' => count($topicNames) > 0 ? implode(', ', $topicNames) : 'หัวข้อ FC',
 ])

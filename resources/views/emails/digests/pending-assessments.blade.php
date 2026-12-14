@@ -10,6 +10,7 @@
 @include('emails.partials.summary-card', [
     'tone' => 'warning',
     'title' => 'บุคลากรยังไม่ประเมินตนเอง',
+    'showCount' => true,
     'count' => count($users),
     'description' => 'ยังไม่พบการส่งแบบประเมินตนเองในระบบ',
     'items' => $users,

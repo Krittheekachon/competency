@@ -10,6 +10,7 @@
 @include('emails.partials.summary-card', [
     'tone' => 'danger',
     'title' => 'Expected Level ยังไม่ได้กำหนด',
+    'showCount' => true,
     'count' => count($levels),
     'description' => 'ระดับตำแหน่งยังไม่มีค่าความคาดหวังสำหรับการประเมิน',
     'items' => $levels,

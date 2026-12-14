@@ -10,6 +10,7 @@
 @include('emails.partials.summary-card', [
     'tone' => 'success',
     'title' => 'ผู้ใช้งานใหม่',
+    'showCount' => true,
     'count' => count($users),
     'description' => 'รายการผู้ใช้งานที่ถูกเพิ่มเข้าระบบในรอบนี้',
     'items' => $users,

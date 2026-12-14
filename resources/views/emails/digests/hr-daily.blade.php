@@ -16,6 +16,7 @@
 @include('emails.partials.summary-card', [
     'tone' => 'warning',
     'title' => 'บุคลากรยังไม่ประเมินตนเอง',
+    'showCount' => true,
     'count' => count($sections['pendingAssessmentUsers']),
     'description' => 'ยังไม่พบการส่งแบบประเมินตนเองในระบบ',
     'items' => $sections['pendingAssessmentUsers'],
@@ -27,6 +28,7 @@
 @include('emails.partials.summary-card', [
     'tone' => 'danger',
     'title' => 'Position ยังไม่มี Competency Mapping',
+    'showCount' => true,
     'count' => count($sections['unmappedPositionUsers']),
     'description' => 'มีบุคลากรที่ตำแหน่งยังไม่ได้กำหนดสมรรถนะประจำตำแหน่ง',
     'items' => $sections['unmappedPositionUsers'],
@@ -38,6 +40,7 @@
 @include('emails.partials.summary-card', [
     'tone' => 'neutral',
     'title' => 'Position ที่ยังไม่ได้ Mapping',
+    'showCount' => true,
     'count' => count($sections['unmappedPositions']),
     'description' => 'ตำแหน่งหรือกลุ่มงานที่ยังไม่ผูกสมรรถนะ',
     'items' => $sections['unmappedPositions'],

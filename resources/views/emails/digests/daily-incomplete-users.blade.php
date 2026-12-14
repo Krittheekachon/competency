@@ -10,6 +10,7 @@
 @include('emails.partials.summary-card', [
     'tone' => 'warning',
     'title' => 'ข้อมูลบุคลากรไม่ครบ',
+    'showCount' => true,
     'count' => count($users),
     'description' => 'ข้อมูลตำแหน่ง หน่วยงาน หรือโครงสร้างยังไม่สมบูรณ์',
     'items' => $users,

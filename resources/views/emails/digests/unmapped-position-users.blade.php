@@ -16,6 +16,7 @@
 @include('emails.partials.summary-card', [
     'tone' => 'danger',
     'title' => 'Position ยังไม่มี Competency Mapping',
+    'showCount' => true,
     'count' => count($users),
     'description' => 'มีบุคลากรที่ตำแหน่งยังไม่ได้กำหนดสมรรถนะประจำตำแหน่ง',
     'items' => $users,

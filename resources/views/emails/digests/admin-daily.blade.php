@@ -16,6 +16,7 @@
 @include('emails.partials.summary-card', [
     'tone' => 'warning',
     'title' => 'ข้อมูลบุคลากรไม่ครบ',
+    'showCount' => true,
     'count' => count($sections['incompleteUsers']),
     'description' => 'ข้อมูลโครงสร้างตำแหน่งหรือหน่วยงานยังไม่ครบ',
     'items' => $sections['incompleteUsers'],
@@ -27,6 +28,7 @@
 @include('emails.partials.summary-card', [
     'tone' => 'danger',
     'title' => 'Expected Level ยังไม่ได้กำหนด',
+    'showCount' => true,
     'count' => count($sections['missingExpectations']),
     'description' => 'ระดับตำแหน่งยังไม่มีค่าความคาดหวังสำหรับการประเมิน',
     'items' => $sections['missingExpectations'],

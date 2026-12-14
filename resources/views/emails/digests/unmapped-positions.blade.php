@@ -10,6 +10,7 @@
 @include('emails.partials.summary-card', [
     'tone' => 'neutral',
     'title' => 'Position ที่ยังไม่ได้ Mapping',
+    'showCount' => true,
     'count' => count($positions),
     'description' => 'ตำแหน่งหรือกลุ่มงานที่ยังไม่ผูกสมรรถนะ',
     'items' => $positions,
