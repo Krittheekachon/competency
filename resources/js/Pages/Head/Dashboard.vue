@@ -1139,7 +1139,7 @@ watch(assessmentRows, (rows) => {
     if (approvalAutoSelected || !rows.length) return;
     approvalAutoSelected = true;
     const firstPending = rows.find((person) => isPendingAssessmentReview(person));
-    if (firstPending && window.innerWidth > 900) openSupervisorApprovalModal(firstPending);
+    if (firstPending && typeof window !== 'undefined' && window.innerWidth > 900) openSupervisorApprovalModal(firstPending);
 }, { immediate: true });
 const closeSupervisorApprovalModal = () => {
     ++parallelInboxRequest;

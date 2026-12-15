@@ -251,6 +251,21 @@ class CompetencyRetirementIntegrationTest extends TestCase
         ])->assertUnprocessable()->assertJsonValidationErrors('competency_id');
     }
 
+    public function test_hr_cannot_assign_a_retired_topic_to_an_employment_type(): void
+    {
+        [$round, , $competency] = $this->fixture();
+        $this->retire($competency, $round);
+        DB::table('assessment_rounds')->where('id', $round)->update(['self_assess_start' => now()->toDateString()]);
+        $type = DB::table('employment_types')->value('id');
+        $hr = User::factory()->create(['role_id' => $this->roleId('hr')]);
+        $this->actingAs($hr)->postJson(route('hr.position-competencies.store'), [
+            'employment_type_id' => $type, 'assessment_round_id' => $round, 'competency_id' => $competency,
+        ])->assertUnprocessable()->assertJsonValidationErrors('competency_id');
+        $this->assertDatabaseMissing('employment_type_competencies', [
+            'assessment_round_id' => $round, 'employment_type_id' => $type, 'competency_id' => $competency,
+        ]);
+    }
+
     public function test_retired_fc_is_hidden_from_new_choices_and_direct_selection_is_rejected(): void
     {
         [$round, $employee, $competency] = $this->fixture();

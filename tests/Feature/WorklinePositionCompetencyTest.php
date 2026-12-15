@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use App\Services\FcSelectionRuleResolver;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -102,8 +103,11 @@ class WorklinePositionCompetencyTest extends TestCase
     public function test_hr_can_save_and_reload_fc_selection_count_for_a_title_without_a_position_row(): void
     {
         $round = $this->activeFacultyRound();
+        DB::table('assessment_rounds')->where('id', $round)->update([
+            'assessment_method' => 'standard', 'topic_assignment_mode' => 'employee_choice',
+        ]);
         [$title] = $this->managementTitle(true);
-        $competency = $this->competency('FC-ROOT', 'faculty');
+        $competency = $this->competency('FC-ROOT', 'standard');
         $type = DB::table('competency_types')->insertGetId(['code' => 'FC', 'full_name' => 'FC', 'description' => 'FC']);
         DB::table('competencies')->where('id', $competency)->update(['competency_type_id' => $type]);
         DB::table('position_competencies')->insert([
@@ -119,7 +123,7 @@ class WorklinePositionCompetencyTest extends TestCase
         ]);
         $this->get('/dashboard')->assertOk()->assertInertia(fn (Assert $page) => $page
             ->where("positionFcSelectionRules.{$round}.title:{$title}", 1));
-        $this->assertSame(1, app(\App\Services\FcSelectionRuleResolver::class)->requiredCount($title, null, $round));
+        $this->assertSame(1, app(FcSelectionRuleResolver::class)->requiredCount($title, null, $round));
         $payload['required_fc_count'] = 2;
         $this->put(route('hr.position-fc-selection-rules.update'), $payload)->assertSessionHasErrors('required_fc_count');
         $payload['required_fc_count'] = 0;

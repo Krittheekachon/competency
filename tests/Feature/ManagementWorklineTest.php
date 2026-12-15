@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use App\Services\AssessmentReadinessService;
 use App\Services\FacultyAnalyticsService;
 use App\Services\FacultyAssessmentPermissionResolver;
 use App\Services\PositionTitleResolver;
@@ -28,6 +29,7 @@ class ManagementWorklineTest extends TestCase
         $wid = DB::table('worklines')->insertGetId(['name' => $workline]);
         $family = DB::table('job_families')->insertGetId(['name' => 'สำนักงานบริหารทดสอบ', 'workline_id' => $wid]);
         $level = DB::table('levels')->insertGetId(['name' => 'บริหาร', 'workline_id' => $wid]);
+
         return [$wid, $family, $level];
     }
 
@@ -152,7 +154,7 @@ class ManagementWorklineTest extends TestCase
         $this->assertSame('management', $organization['type']);
         $this->assertSame('สาขาวิชาวิศวกรรมเครื่องกล', $organization['departmentName']);
         $this->assertSame('สาขาวิชาวิศวกรรมเครื่องกล', $organization['display']);
-        $readiness = app(\App\Services\AssessmentReadinessService::class);
+        $readiness = app(AssessmentReadinessService::class);
         $this->assertFalse($readiness->organizationReady($user), 'a level of the management workline is still required');
         $levelId = DB::table('levels')->insertGetId(['name' => 'รองศาสตราจารย์', 'workline_id' => $managementId, 'expected_level' => 4]);
         $user->forceFill(['level' => 'รองศาสตราจารย์', 'level_id' => $levelId])->save();
@@ -202,7 +204,7 @@ class ManagementWorklineTest extends TestCase
     public function test_sso_management_position_is_imported_with_management_code(): void
     {
         $user = $this->actor('employee');
-        $user->forceFill(['sso' => 'qa-management-sso', 'email' => 'sso-management@example.test'])->save();
+        $user->forceFill(['sso' => 'qa-management-sso', 'email' => 'sso-management@kku.ac.th'])->save();
         $synced = app(SsoProfileSyncService::class)->sync(
             ['employeeId' => 'qa-management-sso', 'email' => $user->email],
             ['employeeId' => 'qa-management-sso', 'email' => $user->email, 'workline' => 'สายบริหาร', 'positionName' => 'SSO director'],

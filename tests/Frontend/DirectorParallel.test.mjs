@@ -32,35 +32,34 @@ test('dean sees progress only and cannot finalize before all reviewers submit', 
     assert.ok(!html.includes('data-finalize')); 
 });
 
-test('final reviewer score comparison identifies each reviewer and separates final score from the average', async () => {
+test('final reviewer comparison identifies each reviewer and shows self and final scores', async () => {
     const html = await render('Components/DirectorReviewerResults.vue', {
-        selfScore: 3, average: 2.5, finalScore: 4,
+        selfScore: 3, finalScore: 4,
         results: [{ reviewerId: 1, name: 'Reviewer One', score: 1, comment: 'Needs development', checked: ['b1'] },
             { reviewerId: 2, name: 'Reviewer Two', score: 4, comment: 'Strong work', checked: [] }],
         levels: [{ level: 1, indicators: [{ key: 'b1', description: 'First behavior' }] }],
     });
-    for (const value of ['Reviewer One', 'Reviewer Two', '1.00', '4.00', '2.50', 'Needs development', 'Strong work', 'First behavior', 'คะแนนสุดท้ายที่กำลังปรับ']) assert.ok(html.includes(value));
+    for (const value of ['Reviewer One', 'Reviewer Two', '1.00', '4.00', '3.00', 'Needs development', 'Strong work', 'First behavior', 'คะแนนสุดท้ายที่กำลังปรับ']) assert.ok(html.includes(value), value);
     assert.ok(!html.includes('ส่งคืน'));
     const approved = await render('Components/DirectorReviewerResults.vue', { results: [], approved: true, finalScore: 0 });
     assert.ok(approved.includes('คะแนนสุดท้ายที่อนุมัติ'));
     assert.ok(approved.includes('0.00'));
 });
 
-test('clickable reviewer forms show all behaviors with their own disabled checked state', async () => {
+test('reviewer matrix shows each behavior and distinguishes pass, fail and unassessed results', async () => {
     const html = await render('Components/DirectorReviewerResults.vue', {
         results: [{ reviewerId: 1, name: 'First reviewer', score: 1, checked: ['b1'] },
-            { reviewerId: 2, name: 'Second reviewer', score: 0, checked: [] }],
+            { reviewerId: 2, name: 'Second reviewer', score: 0, checked: [] },
+            { reviewerId: 3, name: 'Unassessed reviewer', score: null, checked: null }],
         levels: [{ level: 1, indicators: [{ key: 'b1', description: 'Selected behavior' }, { key: 'b2', description: 'Unselected behavior' }] }],
     });
-    const inputs = [...html.matchAll(/<input\b[^>]*>/g)].map(match => match[0]);
-    assert.equal(inputs.length, 4);
-    assert.ok(inputs.every(input => /\bdisabled\b/.test(input)));
-    assert.ok(/\bchecked\b/.test(inputs[0]));
-    assert.ok(inputs.slice(1).every(input => !/\bchecked\b/.test(input)));
-    assert.ok(html.includes('ฟอร์มการประเมินของ First reviewer'));
-    assert.ok(html.includes('ฟอร์มการประเมินของ Second reviewer'));
+    const cells = [...html.matchAll(/<td class="cell (pass|fail|none)">/g)].map(match => match[1]);
+    assert.deepEqual(cells, ['pass', 'fail', 'none', 'fail', 'fail', 'none']);
+    assert.ok(html.includes('First reviewer: ผ่าน'));
+    assert.ok(html.includes('Second reviewer: ไม่ผ่าน'));
+    assert.ok(html.includes('Unassessed reviewer: ไม่ได้ประเมิน'));
     assert.equal((html.match(/Unselected behavior/g) || []).length, 2);
-    assert.ok(html.includes('ดูฟอร์มการประเมิน'));
+    assert.ok(!html.includes('<input'));
 });
 test('parallel navigation has no separate assessment page and preserves IDP access', async () => {
     const html = await render('Components/DirectorParallelNavigation.vue');
